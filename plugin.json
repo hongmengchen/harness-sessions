@@ -1,0 +1,28 @@
+{
+  "id": "harness-sessions",
+  "name": "Harness Sessions",
+  "version": "1.0.0",
+  "description": "本地 Codex 和 Claude Code 会话",
+  "engines": {
+    "harnessDesk": "^1.0.0"
+  },
+  "ui": "dist/index.html",
+  "backend": "electron/backend.cjs",
+  "icon": "assets/icon.png",
+  "permissions": [
+    "history",
+    "git",
+    "copy",
+    "external"
+  ],
+  "methods": [
+    "mode",
+    "harness-list",
+    "harness-recent",
+    "harness-more",
+    "harness-read",
+    "harness-inspect",
+    "harness-copy-ref",
+    "harness-open-link"
+  ]
+}
