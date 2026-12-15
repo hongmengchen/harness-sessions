@@ -25,7 +25,7 @@
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
-    "adm-zip": "0.5.16",
+    "adm-zip": "0.6.1",
     "semver": "7.7.3"
   },
   "devDependencies": {
