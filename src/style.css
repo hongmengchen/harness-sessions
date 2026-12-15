@@ -1,19 +1,13 @@
-:root{font:14px 'Segoe UI','Microsoft YaHei UI',sans-serif}
-*{box-sizing:border-box}
+@import '../runtime/theme.css';
+:root{--accent:light-dark(#13695e,#83d9cc);--tint:light-dark(#e2efeb,#223e3b)}
 body,#root,html,.harness-history{margin:0;height:100%;overflow:hidden}
-button, input{font:inherit;color:inherit}
-button{cursor:pointer}
-button:disabled{opacity:.55;cursor:wait}
-button:focus-visible{outline:2px solid var(--session-accent)}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.harness-history{grid-template-columns:var(--split,280px) minmax(0,1fr)}
-
-:root{color-scheme:dark;--base:#121519;--panel:#191d23;--raised:#242a33;--line:#363e4b;--muted:#a3afbf;--ink:#e9edf3;--solid:#117761;--accent:#70dbbc;--tint:#183e36;--warn:#ffaca6;--warn-bg:#432829;--gold:#f0c579;color:var(--ink);background:var(--base)}
-@media(prefers-color-scheme:light){
- :root{color-scheme:light;--base:#fff;--panel:#f4f6f8;--raised:#edf0f4;--line:#dae1e6;--muted:#596778;--ink:#182534;--accent:#087564;--tint:#dff3ed;--warn:#ad3934;--warn-bg:#ffedeb;--gold:#925908}
-}
-button.primary,.switch[aria-checked=true]{color:white;background:var(--solid)}
-button.primary:hover{color:white;background:#0c6855}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.harness-history{grid-template-columns:var(--split,292px) minmax(0,1fr)}
+.harness-heading h1{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:600}
+.session-placeholder h2{font-size:22px;letter-spacing:-.5px;color:var(--ink);margin:4px 0 0}
+.session-placeholder p{font-size:14px;margin:0 0 12px}
+.session-placeholder button{display:flex;align-items:center;gap:10px;background:none;border:0;color:var(--ink);width:min(340px,85%);min-width:0;padding:9px 12px;border-radius:9px;font-size:13px}
+.session-placeholder button:hover{background:var(--panel)}
+.session-placeholder button svg{flex:none;color:var(--muted)}
+.session-placeholder button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

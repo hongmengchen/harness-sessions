@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, MessagesSquare, RefreshCw, Search } from 'lucide-react'
+import brand from '../assets/icon.svg'
 import './harness-history.css'
 
 import { api } from './api.js'
@@ -333,7 +334,7 @@ export function HarnessHistory() {
   return <section className="harness-history" aria-label="本机会话">
       <section className="session-list" aria-label="会话列表">
         <div className="session-list-heading">
-          <div className="harness-heading"><h1>本机会话</h1><button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button></div>
+          <div className="harness-heading"><h1><img alt="" src={brand} width="25" height="25"/>本机会话</h1><button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button></div>
           <label className="session-search"><Search size={15}/><input type="search" aria-label="搜索项目和会话" placeholder="搜索项目或会话" maxLength={300} value={search} onChange={event => { invalidatePageRequest(); setSearch(event.target.value) }}/></label>
           {catalog.providers.length > 0 && <div className="harness-providers" role="group" aria-label="按 Harness 筛选">
             <button className="harness-provider" aria-pressed={!provider} onClick={() => chooseProvider('')}>全部</button>
@@ -365,6 +366,7 @@ export function HarnessHistory() {
           <span>已加载 {loadedCount} 条</span><span>{catalog.providers.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={`${selected.key}:${revision}`} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><div><MessagesSquare size={25}/></div><p>选择一个会话以查看内容</p></div>}
+      {selected ? <SessionReader key={`${selected.key}:${revision}`} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>阅读本地会话</h2><p>{recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择 Codex 或 Claude Code 的会话。'}</p>
+        {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><MessagesSquare size={15}/><span>{session.title}</span></button>)}</div>}
   </section>
 }
