@@ -47,6 +47,7 @@ function CopyRef({ value, label = value }) {
 }
 
 function SessionReader({ session, finalOnly, onModeChange }) {
+  const [linkError,setLinkError]=useState("")
   const [observed, setObserved] = useState(null)
   const [changed, setChanged] = useState(false)
   const [lastActivity, setLastActivity] = useState(0)
@@ -96,7 +97,10 @@ function SessionReader({ session, finalOnly, onModeChange }) {
   const updating = observed && Date.now() - lastActivity < 15000
   return <section className="session-reader" aria-label="会话内容">
     <div className="session-reader-heading">
-      <div className="session-reader-title"><h2 title={session.title}>{session.title}</h2>
+      <div className="session-reader-title">
+        {window.desk.route&&<><button onClick={()=>window.desk.route("resume",{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}>终端继续</button>
+        {session.workspace&&<button onClick={()=>window.desk.route("git",{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}>Git</button>}</>}
+        {linkError&&<small role="alert">{linkError}</small>}<h2 title={session.title}>{session.title}</h2>
         <span className="session-live" data-status={observed?.live}>
           <i className="dot"/>{liveLabels[observed?.live] || (inspectionFailed ? '状态暂不可用' : '正在读取状态…')}
         </span>
@@ -195,6 +199,11 @@ export function HarnessHistory() {
   const [provider, setProvider] = useState('')
   const [opened, setOpened] = useState({})
   const [search, setSearch] = useState('')
+  const [scope,setScope]=useState('')
+  useEffect(()=>window.desk?.on('project',({project,agent,id})=>{
+    setScope(project||'');setSearch('');setProvider(agent||'');setSelectedKey(id?agent+':'+id:'')
+    if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
+  }),[])
   const [selectedKey, setSelectedKey] = useState('')
   const [finalOnly, setFinalOnly] = useState(true)
   useEffect(() => {
@@ -264,7 +273,7 @@ export function HarnessHistory() {
     return mergeSessions(mergeSessions(entry.sessions, newest), found).map(session => ({
       ...session, provider: entry.id, providerName: entry.name, key: `${entry.id}:${session.id}`
     }))
-  }).sort((a, b) => b.updatedAt - a.updatedAt)
+  }).filter(s=>!scope||s.workspace?.replaceAll('\\','/').toLowerCase()===scope.replaceAll('\\','/').toLowerCase()).sort((a, b) => b.updatedAt - a.updatedAt)
   const groups = projectGroups(projects, sessions).flatMap(group => {
     if (!query) return provider === 'claude' && !group.sessions.length ? [] : [group]
     if ([group.name, ...group.roots].some(text => text.toLocaleLowerCase().includes(query))) return [group]

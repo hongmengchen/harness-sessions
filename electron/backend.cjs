@@ -26,6 +26,20 @@ exports.start = async ({ handle, dir, emit }) => {
       return finalOnly ?? true
     })
     const harnessHistory = createHarnessHistory({ git })
+  handle('locate',async (_,agent,id)=>{
+    const {providers}=await harnessHistory.list()
+    let page=providers.find(p=>p.id===agent)
+    const seen=new Set()
+    while(page){
+      const session=page.sessions.find(s=>s.id===id)
+      if(session)return session
+      const key=JSON.stringify(page.cursor)
+      if(page.cursor==null||seen.has(key))break
+      seen.add(key)
+      page=await harnessHistory.more(agent,page.cursor,'')
+    }
+    throw Error('找不到对应的本地会话')
+  })
   handle('harness-list', event => {
     return harnessHistory.list()
   })

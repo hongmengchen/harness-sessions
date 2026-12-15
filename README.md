@@ -21,6 +21,20 @@
   <img src="docs/preview.png" width="100%" alt="Harness Sessions · 按项目检索会话与阅读最终消息（示例数据）">
 </picture>
 
+## 终端和脚本
+
+下载 [Windows x64 通用包](https://github.com/hongmengchen/harness-sessions/releases/latest/download/harness-sessions-plugin.zip)，对照 SHA256SUMS.txt 校验后解压。独立终端需要 Node.js 24，可直接运行同名 .cmd。Desk 内置终端复用宿主运行时。安装桌面应用仍可使用原安装器。
+
+```powershell
+node cli.cjs --help
+node cli.cjs list --project . --json
+node cli.cjs tui
+```
+
+支持 list --agent codex --search TEXT --page 1 --limit 40、read --agent codex --id ID、inspect 和 resume。继续会话仅限交互终端且依赖对应官方客户端。
+
+TUI 用方向键选择、Enter 查看、Esc 返回、q 退出。普通命令不提示输入，`--json` 只向 stdout 输出结果。错误写入 stderr，退出码 0 表示成功、1 表示执行失败、2 表示用法错误、130 表示取消。取消等待不会撤销已提交给共享后台的操作。
+
 ## 使用
 
 支持分页浏览、切换最终消息与完整记录、查看工具调用、文件变更和 Git 工作树。需要对应 Agent 的本地历史，Codex 使用本机 CLI 的 app-server，Claude Code 使用 Claude Agent SDK。
