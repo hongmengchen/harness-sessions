@@ -59,11 +59,23 @@ function CodexHooks() {
   const [pending,setPending] = useState(false)
   const [note,setNote] = useState('')
   useEffect(() => {
-    window.desk.invoke('codex-hooks','status').then(r => setPresent(!!r?.present)).catch(() => setNote('无法读取 hooks.json，请检查配置。'))
-    return window.desk.on('codex-hooks', r => {
+    let loading=false, closed=false
+    async function refresh(){
+      if(loading || closed)return
+      loading=true
+      try {
+        const r=await window.desk.invoke('codex-hooks','status')
+        if(!closed){setPresent(!!r?.present);setNote(r?.note || '')}
+      } catch {setNote('无法读取 hooks.json，请检查配置。')}
+      finally {loading=false}
+    }
+    refresh()
+    const off=window.desk.on('codex-hooks', r=>{
       setPresent(r.present)
       setNote(r.present ? '请在 Codex 的「钩子」或 /hooks 中审核。' : '已移除配置。请重新打开 Codex 会话。')
     })
+    window.addEventListener('focus',refresh)
+    return ()=>{closed=true;off?.();window.removeEventListener('focus',refresh)}
   }, [])
   async function toggle() {
     setPending(true)
@@ -144,6 +156,7 @@ function SessionReader({ session, finalOnly, onModeChange }) {
     <div className="session-reader-heading">
       <div className="session-reader-title">
         {window.desk.route&&<>{!session.archived && session.canResume !== false && <button onClick={()=>window.desk.route("resume",{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}>终端继续</button>}
+        {window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(e.message))}>关联清理</button>}
         {session.workspace&&<button onClick={()=>window.desk.route("git",{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}>Git</button>}</>}
         {linkError&&<small role="alert">{linkError}</small>}<h2 title={session.title}>{session.title}</h2>
         <span className="session-live" data-status={observed?.live}>

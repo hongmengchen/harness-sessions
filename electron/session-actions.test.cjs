@@ -117,3 +117,15 @@ test('Codex waiting signal blocks the action even if it arrives during confirmat
     return approve(...args)
   },'codex',id,'delete',at),/已恢复活动/)
 })
+
+test('linked review includes archives, distinguishes identical agent IDs and never mutates on preflight',async()=>{
+  for(const archived of [true,false]){
+    const {h,log}=await setup({archived,changeCodex:async(file,target,action)=>{assert.equal(action,'check');return 'snapshot'}})
+    const {rows,errors}=await h.associations()
+    assert.deepEqual(errors,[])
+    assert.equal(new Set(rows.map(r=>r.key)).size,3)
+    assert.equal(rows.filter(r=>r.archived).length,archived?2:0)
+    for(const provider of ['claude','codex'])await h.change(assert.fail,provider,id,'check',at)
+    assert.equal(log.length,0)
+  }
+})

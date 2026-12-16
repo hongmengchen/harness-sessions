@@ -83,3 +83,25 @@ test('standalone hook never returns decisions or private payloads on stdout or s
     assert.equal(result.stdout+result.stderr,'')
   }
 })
+
+test('desktop registration is silent and idempotent, respects opt-out and reads native trust metadata',async t=>{
+  const home=temp(t),dir=path.join(home,'config'),file=path.join(home,'hooks.json')
+  const run=action=>manageHooks(async()=>{assert.notEqual(action,'ensure');return {response:1}},dir,action,home,async()=>({file:process.execPath}))
+  assert.ok((await run('ensure')).changed)
+  assert.ok(!(await run('ensure')).changed)
+  const {describeHooks}=require('./codex-hook-settings.cjs')
+  const rows=Object.entries(JSON.parse(fs.readFileSync(file)).hooks).map(([eventName,groups])=>({
+    ...groups[0].hooks[0],handlerType:'command',eventName,enabled:true,sourcePath:file,trustStatus:'untrusted'
+  }))
+  assert.match(describeHooks(rows,file),/待在/)
+  rows[0].trustStatus='trusted'
+  assert.match(describeHooks(rows,file),/1\/6/)
+  rows.forEach(r=>r.trustStatus='trusted')
+  assert.match(describeHooks(rows,file),/已启用/)
+  rows.forEach(r=>r.enabled=false)
+  assert.match(describeHooks(rows,file),/禁用/)
+  rows[1].trustStatus='modified'
+  assert.match(describeHooks(rows,file),/重新审核/)
+  await run('remove')
+  assert.equal((await run('ensure')).present,false)
+})

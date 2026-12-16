@@ -64,7 +64,7 @@ TUI 按 `g` 选择 Antigravity，回车从最新一页打开。CLI 使用 `read 
 
 ### 可选的 Codex 状态 Hook
 
-默认不安装，浏览会话和识别项目无需 Hook。桌面独立版和 HD 插件均可在左栏选择 **Codex → 安装状态 Hook**。需要本机 Node.js。先核对确认框里的配置位置和命令，安装后用 Codex 的「钩子」页面或 CLI `/hooks` 审核各项，再打开新会话。已写入配置不代表已受信任。移除时在同一位置点 **移除状态 Hook**。如果以前手工配置过同类脚本，先核对旧条目，避免重复触发。
+桌面版启动或在 Harness Desk 1.4+ 启用会话插件时，会为已有 Codex 用户自动注册 6 个状态 Hook。只运行 CLI 不会自动注册。左栏选择 **Codex** 可查看官方识别状态。主动移除后不会再次自动安装，可通过 **安装状态 Hook** 恢复。需要本机 Node.js。先核对确认框里的配置位置和命令，安装后用 Codex 的「钩子」页面或 CLI `/hooks` 审核各项，再打开新会话。已写入配置不代表已受信任。移除时在同一位置点 **移除状态 Hook**。如果以前手工配置过同类脚本，先核对旧条目，避免重复触发。
 
 - 按 [Codex Hooks](https://developers.openai.com/codex/hooks/) 合并 `$CODEX_HOME/hooks.json`（默认为 `~/.codex/hooks.json`）。已有文件在同一目录备份为 `hooks.json.hmck-*.bak`。脚本放在 `~/.config/hmck/harness-sessions/hooks/`，移除只注销本工具的条目。不会改动 `config.toml` 或替用户信任 Hook。
 - 参考 [Orca 的事件定义](https://github.com/stablyai/orca/blob/3036a454f60e16560d92ad4f272aac81b6c072ce/src/main/codex/hooks/definitions/codex-hook-definition.ts) 和 [轮次处理](https://github.com/stablyai/orca/blob/3036a454f60e16560d92ad4f272aac81b6c072ce/src/shared/agent-hook-listener/providers/codex/codex-events.ts)。用 `UserPromptSubmit`、`PermissionRequest`、`PreToolUse`（仅 `request_user_input`）、`PostToolUse`（异步）、`Stop`、`Interrupt` 更新状态。忽略带子代理标识的事件和已识别的旧轮次回调。无本地 HTTP 服务，不依赖 Orca。
@@ -87,6 +87,10 @@ Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`�
 ## 构建依赖
 
 使用 Node.js 24 和 npm，保留仓库的 .npmrc。项目显式声明所需的 peer 依赖，跳过未使用的 Squirrel.Windows 打包链。lockfile 固定 NSIS 使用的 ASAR、glob、tar 和 minimatch 修复版本。升级 electron-builder 时复核 overrides 和应用所需的 peer 依赖，运行 `npm audit` 和 Windows 工作流。该工作流会校验 latest.yml 中的版本、安装包名称与 SHA512 以及增量更新文件。
+
+## 关联清理
+
+在 Harness Desk 1.4+ 同时启用本插件和 Git Branch Manager 1.4+ 后，可从会话详情选择「关联清理」。核对共享会话、仓库、分支和工作树后再确认。默认归档，永久删除需单独确认。Codex 归档也可能移除托管工作树。分支已切换、共享资源未全选、状态不明和只读会话会阻止关联删除。
 
 ## 归档、恢复和删除
 

@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "本地 Codex、Claude Code 与 Antigravity 会话",
   "engines": {
     "harnessDesk": "^1.0.0"
@@ -28,7 +28,9 @@
     "harness-change",
     "harness-copy-ref",
     "harness-open-link",
-    "locate"
+    "locate",
+    "session.associations",
+    "session.check"
   ],
   "contributes": {
     "label": "会话",
@@ -38,7 +40,8 @@
       "mode",
       "list-view",
       "harness-change",
-      "codex-hooks"
+      "codex-hooks",
+      "session.check"
     ],
     "events": [
       "project"
@@ -51,7 +54,8 @@
     "links": [
       "resume",
       "git"
-    ]
+    ],
+    "linkedCleanup": 1
   },
   "entries": {
     "gui": "dist/index.html",
