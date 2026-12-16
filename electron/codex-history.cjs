@@ -1,5 +1,5 @@
 const { createInterface } = require('node:readline')
-const { stat, realpath } = require('node:fs/promises')
+const { lstat, realpath, open } = require('node:fs/promises')
 const { version } = require('../plugin.json')
 const { spawnHarness } = require('./harness-cli.cjs')
 const { collectSessions } = require('./harness-pagination.cjs')
@@ -175,28 +175,135 @@ function readCodexTurns(file, threadId, cursor, limit, itemsView = 'full', lates
   })
 }
 
+const path = require('node:path')
+const { createHash } = require('node:crypto')
+const { pipeline } = require('node:stream/promises')
+const { createZstdDecompress } = require('node:zlib')
+
+function blocked(message) {
+  return Object.assign(Error(message), {code:'CODEX_VALIDATION'})
+}
+const changed = () => blocked('确认期间会话已变化，请刷新后重新审查。')
+const stamp = info => [info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join(':')
+
+// App Server may report the logical .jsonl path even for compressed rollouts.
+async function locate(thread,id,archived) {
+  const home = path.resolve(process.env.CODEX_HOME || path.join(require('node:os').homedir(), '.codex'))
+  const file = thread?.path
+  const folder = archived ? 'archived_sessions' : 'sessions'
+  const canonical = await realpath(home)
+  const invalid = () => blocked('无法核实 Codex 会话身份或归档位置，请刷新列表。')
+  if (!file || !path.isAbsolute(file) || thread.id!==id || !/^[a-f0-9-]{36}$/i.test(id)) throw invalid()
+  const raw = file.replace(/\.zst$/, '')
+  const rel = [home,canonical].map(base=>path.relative(path.join(base,folder),raw))
+    .find(r=>r&&!r.startsWith('..')&&!path.isAbsolute(r))
+  if (!raw.endsWith('-'+id+'.jsonl') || !rel) throw invalid()
+  const [plain,zst] = await Promise.all([raw,raw+'.zst'].map(name =>
+    lstat(name,{bigint:true}).catch(e=>{ if(e.code!=='ENOENT')throw e })))
+  if (plain && zst) throw blocked('同一会话有普通和压缩两份日志，无法确认操作对象，请在 Codex 中核对。')
+  const info = plain || zst
+  if (!info) throw blocked('未找到 Codex 会话日志，请刷新列表并核对归档状态。')
+  if (!info.isFile() || info.nlink!==1n) throw invalid()
+  const name = plain ? raw : raw+'.zst'
+  const expected = path.join(canonical,folder,rel+(plain?'':'.zst'))
+  const actual = await realpath(name)
+  if (path.relative(expected,actual)) throw invalid()
+  return {name:actual,stamp:stamp(info),compressed:!!zst}
+}
+
+// Node can return decoded bytes even if the final block or checksum is cut
+// short. Check framing independently, leaving content/checksum validation to zlib.
+async function* completeFrames(chunks) {
+  let part='header', need=5, buf=Buffer.alloc(0), checksum=false, last=false
+  for await (const chunk of chunks) {
+    let rest=chunk
+    while (rest.length) {
+      const n=Math.min(need,rest.length)
+      if (part==='header'||part==='block') buf=Buffer.concat([buf,rest.subarray(0,n)])
+      rest=rest.subarray(n)
+      need-=n
+      if (need) continue
+      if (part==='header') {
+        if(buf.readUInt32LE()!==0xfd2fb528)throw Error('frame')
+        const flags=buf[4],single=!!(flags&32)
+        checksum=!!(flags&4)
+        part='fields'
+        need=(single?0:1)+[0,1,2,4][flags&3]+[single?1:0,2,4,8][flags>>6]
+      } else if(part==='block') {
+        const block=buf.readUIntLE(0,3)
+        last=!!(block&1)
+        part='payload'
+        need=((block>>1)&3)===1?1:block>>>3
+      }
+      buf=Buffer.alloc(0)
+      if(!need && part==='payload' && last && checksum){part='checksum';need=4;checksum=false}
+      if(!need){
+        part=(part==='checksum'||(part==='payload'&&last))?'header':'block'
+        need=part==='header'?5:3
+      }
+    }
+    yield chunk
+  }
+  if(part!=='header'||need!==5)throw Error('truncated')
+}
+
+async function resolveRollout(thread,id,archived,verify=true) {
+  try {
+    const log = await locate(thread,id,archived)
+    const hash = createHash('sha256')
+    hash.update(JSON.stringify([log.name,log.stamp,thread.cwd,thread.name,thread.updatedAt]))
+    if (!verify) return hash.digest('hex')
+    const handle = await open(log.name,'r')
+    try {
+      if (stamp(await handle.stat({bigint:true}))!==log.stamp) throw changed()
+      const decoder = new TextDecoder('utf-8',{fatal:true})
+      let pending='', first=true, identityError
+      const line = text=>{
+        if (!text.trim()) return
+        const entry=JSON.parse(text)
+        if (!entry || typeof entry.type!=='string') throw blocked('会话日志格式异常，已停止操作。')
+        if (first && (entry.type!=='session_meta'||entry.payload?.id!==id))
+          identityError=blocked('Codex 日志身份不匹配，已停止操作。')
+        first=false
+      }
+      await pipeline(handle.createReadStream({autoClose:false}),
+        ...(log.compressed?[completeFrames,createZstdDecompress()]:[]), async chunks=>{
+          for await (const chunk of chunks) {
+            hash.update(chunk)
+            const lines=decoder.decode(chunk,{stream:true}).split('\n')
+            lines[0]=pending+lines[0]
+            pending=lines.pop()
+            if(pending.length>128*1024*1024)throw blocked('单条会话记录过大，无法安全复核。')
+            for(const text of lines)line(text)
+          }
+          line(pending+decoder.decode())
+        })
+      if (identityError) throw identityError
+      if (first) throw blocked('Codex 会话日志为空，已停止操作。')
+    } finally { await handle.close() }
+    const after=await locate(thread,id,archived)
+    if (after.name!==log.name||after.stamp!==log.stamp) throw changed()
+    return hash.digest('hex')
+  } catch(e) {
+    if (e.code==='CODEX_VALIDATION') throw e
+    throw blocked('Codex 日志损坏、不可读或压缩格式不受支持，已停止操作。请在 Codex 中核对。')
+  }
+}
+
 async function codexAction(file, threadId, action, expected, archived) {
   return withAppServer(file, async call => {
     const { thread } = await call('thread/read', { threadId, includeTurns: false })
+    const snapshot = await resolveRollout(thread,threadId,archived,false)
+    const revision = await resolveRollout(thread,threadId,archived)
+    if (action!=='check' && expected!==revision) throw changed()
     const { data } = await call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' })
-    if (!['idle','notLoaded'].includes(thread.status?.type) || data[0]?.status === 'inProgress') {
-      throw Error('会话可能仍在运行，请先在 Codex 中结束任务。')
-    }
-    const path = require('node:path')
-    const home = path.resolve(process.env.CODEX_HOME || path.join(require('node:os').homedir(), '.codex'))
-    const folder = archived ? 'archived_sessions' : 'sessions'
-    const relative = thread.path && path.relative(await realpath(path.join(home, folder)), await realpath(thread.path))
-    if (thread.id !== threadId || !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-      throw Error('无法核实 Codex 会话或归档位置，请刷新列表。')
-    }
-    const info = await stat(thread.path)
-    if (!info.isFile()) throw Error('无法核实会话文件。')
-    const revision = JSON.stringify([thread.path, thread.cwd, thread.name, thread.updatedAt, info.size, info.mtimeMs])
+    if (!['idle','notLoaded'].includes(thread.status?.type) || data[0]?.status === 'inProgress')
+      throw blocked('会话可能仍在运行，请先在 Codex 中结束任务。')
     if (action === 'check') return revision
-    if (expected !== revision) throw Error('确认期间会话已变化，请刷新后重试。')
-    if (!(archived ? ['unarchive','delete'] : ['archive']).includes(action)) throw Error('不支持的操作。')
+    if (!(archived ? ['unarchive','delete'] : ['archive']).includes(action)) throw blocked('不支持的操作。')
     const { active, recentEvent } = require('./codex-hook.cjs')
-    if (active((await recentEvent(threadId))?.live)) throw Error('会话已恢复活动。')
+    if (active((await recentEvent(threadId))?.live)) throw blocked('会话已恢复活动。')
+    if (snapshot!==await resolveRollout(thread,threadId,archived,false)) throw changed()
     await call('thread/' + action, { threadId })
   })
 }
@@ -207,15 +314,16 @@ function readCodexState(file, threadId) {
       call('thread/read', { threadId, includeTurns: false }),
       call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' }).catch(() => null)
     ])
-    const transcript = thread.path ? await stat(thread.path).catch(() => null) : null
+    const archived=thread.path?.split(path.sep).includes('archived_sessions')
+    const transcript = await resolveRollout(thread,threadId,archived,false).catch(()=>null)
     return {
       cwd: thread.cwd,
       recordedBranch: thread.gitInfo?.branch,
       status: thread.status,
       turn: latest?.data?.[0]?.status,
-      revision: transcript ? `${transcript.size}:${transcript.mtimeMs}` : String(thread.updatedAt)
+      revision: transcript || String(thread.updatedAt)
     }
   })
 }
 
-module.exports = { withAppServer, codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }
+module.exports = { resolveRollout, withAppServer, codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }

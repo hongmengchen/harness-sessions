@@ -504,7 +504,8 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     try {
       if (sdk) await sdk[action + 'Session'](id, options)
       else await changeCodex(catalog.cli.file, id, action, revision, archived)
-    } catch {
+    } catch (e) {
+      if(e.code==='CODEX_VALIDATION')throw e
       throw Error('官方接口未确认操作成功。请刷新并在原应用核对状态，切勿重复操作。')
     }
     catalogs.get(provider)?.sessions.delete(id)
