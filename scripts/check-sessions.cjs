@@ -30,9 +30,9 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
   _.sender.send('tool:session-changed',{provider:agent,id,action:cursor})
   return true
  }
- if(method==='codex-hooks'){
+ if(method==='codex-hooks'||method==='claude-hooks'){
    const result={present:agent==='install',changed:agent!=='status'}
-   if(result.changed)_.sender.send('tool:codex-hooks',result)
+   if(result.changed)_.sender.send('tool:'+method,result)
    return result
  }
  if(method==='list-view')return agent||'projects'
@@ -141,6 +141,16 @@ app.whenReady().then(async()=>{
    await wait(text('.session-list-footer')+'?.includes("'+(action==='restore'?35:34)+' 条")')
    await click('.session-recent button')
  }
+ await click('[aria-label="已归档"]')
+ const jump=()=>wc.send('tool:project',{agent:'claude',id:'claude3',fromPet:true,fromTray:true})
+ jump()
+ await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
+ await wait('!!document.querySelector(".codex-hooks button:not([disabled])")')
+ const before=reads
+ jump()
+ await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
+ for(let i=0;i<40&&reads===before;i++)await delay(50)
+ assert(reads>before,'second click must open the latest page')
  console.log('Session UI: passed')
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})

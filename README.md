@@ -62,6 +62,14 @@ node cli.cjs read --agent antigravity --id "会话ID" --final --json
 
 TUI 按 `g` 选择 Antigravity，回车从最新一页打开。CLI 使用 `read --latest` 读取最新一页，继续使用该选项并传入 `--cursor` 可读取更早内容。省略 `--latest` 时保留原有从头读取的脚本行为。项目筛选保留原始工作树路径，以便在原位置继续会话。
 
+### 砚青会话提醒
+
+在 Harness Desk 中启用桌面助手和会话插件。收到提问、授权请求、本轮结束或执行失败的气泡后，点击即可在会话插件中阅读对应会话。请在原 Agent 中答复或审批。执行失败以轮次结果为准，单次工具失败不会触发整轮失败提醒。中断会单独标识。
+
+- **Claude Code** 在左栏选择 Claude Code，点「安装状态 Hook」并确认。需要本机 Node.js。按 [Claude Code Hooks](https://code.claude.com/docs/en/hooks) 合并 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`），已有文件会备份为 `settings.json.hmck-*.bak`。用 `/hooks` 核对后开启新会话。可从同一处移除，仅注销本工具的配置。
+- **Codex** 按下方说明启用。砚青启用时，会话插件还会只读查询近期轮次的状态与时间，补充失败、结束及中断信号。索引不可用时仍可接收 Hook 事件。
+- 本地 Hook 按会话保存最新状态，Windows 目录为 `%LOCALAPPDATA%/hmck/harness-sessions/{claude,codex}-events`。快照不含正文、命令或报错内容，不会批准操作。提醒取决于 Agent 版本及实际发出的事件，Antigravity 暂不接入。
+
 ### 可选的 Codex 状态 Hook
 
 桌面版启动或在 Harness Desk 1.4+ 启用会话插件时，会为已有 Codex 用户自动注册 6 个状态 Hook。只运行 CLI 不会自动注册。左栏选择 **Codex** 可查看官方识别状态。主动移除后不会再次自动安装，可通过 **安装状态 Hook** 恢复。需要本机 Node.js。先核对确认框里的配置位置和命令，安装后用 Codex 的「钩子」页面或 CLI `/hooks` 审核各项，再打开新会话。已写入配置不代表已受信任。移除时在同一位置点 **移除状态 Hook**。如果以前手工配置过同类脚本，先核对旧条目，避免重复触发。
