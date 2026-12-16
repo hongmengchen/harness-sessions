@@ -80,12 +80,39 @@ function notify(){
   if(win && !win.isDestroyed()) win.webContents.send('state',snapshot())
 }
 function show(){win.show();win.focus()}
+function trayMenu(){
+  const tools=catalog.filter(row=>installed[row.id]?.enabled && !installed[row.id].web).map(row=>{
+    if(row.contributes?.provides!=='session')return row
+    const tool=live.get(row.id)
+    const current=installed[row.id]
+    try {
+      const manifest=tool?.manifest||readManifest(locationFor(row.id,current),row.id,current.version)
+      return {...row,preview:tool?.preview,views:manifest.methods.includes('list-view')}
+    }catch{return row}
+  })
+  const jobs=new Map(Object.entries(gitState.jobs||{}))
+  const git=tools.find(t=>t.contributes?.provides==='git')
+  const repos=trayEntries(gitState.repos||[],jobs,()=>git?open(git.id):show())
+  async function open(id,view,session){
+    show()
+    try {
+      await select(id)
+      const tool=live.get(id)
+      if(!tool || active!==id || tool.manifest.contributes?.provides!=='session')return
+      const wc=tool.view.webContents
+      if(view && tool.manifest.methods.includes('list-view'))wc.send('tool:session-view',view)
+      if(session)wc.send('tool:project',{...session,fromTray:true})
+    } catch(error) { dialog.showErrorBox(pkg.productName,error.message) }
+  }
+  return Menu.buildFromTemplate(require('./tray-panel.cjs').panel({
+    product:pkg.productName,desk,show,open,tools,repos,
+    running:[...jobs.values()].filter(job=>job.running).length,quit:()=>app.quit()
+  }))
+}
 function refreshTray(){
   if(!tray)return
-  const entries=trayEntries(gitState.repos||[],new Map(Object.entries(gitState.jobs||{})),show)
   tray.setToolTip(pkg.productName)
-  tray.setContextMenu(Menu.buildFromTemplate([{label:'打开 '+pkg.productName,click:show},...entries,
-    {type:'separator'},{label:'退出',click:()=>app.quit()}]))
+  if(process.platform!=='win32')tray.setContextMenu(trayMenu())
 }
 function layout(){
   const [width,height]=win.getContentSize()
@@ -151,6 +178,11 @@ async function start(id,item=installed[id]){
   function event(name,value){
     if(live.get(id)!==tool)return
     if(id===scheduledId && name==='state'){gitState=value;refreshTray();notify()}
+    if(name==='session-tray' && manifest.contributes?.provides==='session'){
+      tool.preview=value
+      refreshTray()
+      return
+    }
     wc.send('tool:'+name,value)
   }
   try{
@@ -357,9 +389,10 @@ async function init(){
     if(tray)win.hide()
     else app.quit()
   })
-  if(!smoke && (desk||pkg.name===scheduledId)){
+  if(!smoke){
     tray=new Tray(path.join(__dirname,'../assets/icon.ico'))
     tray.on('click',show)
+    if(process.platform==='win32')tray.on('right-click',()=>tray.popUpContextMenu(trayMenu()))
     refreshTray()
   }
   await win.loadFile(path.join(__dirname,'../shell/index.html'))
@@ -371,6 +404,9 @@ async function init(){
   await host('select',installed[settings.lastTool]?.enabled?settings.lastTool:catalog.find(x=>installed[x.id]?.enabled)?.id||'plugins')
   initUpdates()
   if(smoke){
+    const labels=trayMenu().items.map(item=>item.label)
+    if(!labels.includes('设置') || !labels.includes('退出 '+pkg.productName))throw Error('托盘菜单不完整')
+    if(builtins.some(x=>x.contributes?.provides==='session' && x.methods?.includes('list-view')) && !labels.includes('会话 · 最近更新'))throw Error('托盘缺少会话视图')
     await require('./smoke.cjs').run({win,live,host,catalog,desk,dir,config,legacy,select,installed})
     app.exit(0)
   }
