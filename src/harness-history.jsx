@@ -1,9 +1,17 @@
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, MessagesSquare, RefreshCw, Search } from 'lucide-react'
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
 import { api } from './api.js'
+import codex from '../assets/agents/codex.png'
+import claude from '../assets/agents/claude.png'
+import antigravity from '../assets/agents/antigravity.png'
+
+const logos = { codex, claude, antigravity }
+function AgentLogo({ id, name = '', unavailable = false }) {
+  return <img className="agent-logo" src={logos[id]} alt={name} data-provider={id} data-unavailable={unavailable}/>
+}
 const Transcript = lazy(() => import('./session-transcript.jsx'))
 const liveLabels = { working: '处理中', waiting: '等待操作', idle: '空闲', done: '本轮已完成', failed: '报错', stopped: '已停止', unknown: '实时状态未知' }
 const turnLabels = { completed: '最近一轮已完成', failed: '最近一轮有错误', stopped: '最近一轮已停止', interrupted: '历史记录未确认结束', inProgress: '最近一轮有进行中记录' }
@@ -98,7 +106,7 @@ function SessionReader({ session, finalOnly, onModeChange }) {
   return <section className="session-reader" aria-label="会话内容">
     <div className="session-reader-heading">
       <div className="session-reader-title">
-        {window.desk.route&&<><button onClick={()=>window.desk.route("resume",{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}>终端继续</button>
+        {window.desk.route&&<>{session.canResume !== false && <button onClick={()=>window.desk.route("resume",{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}>终端继续</button>}
         {session.workspace&&<button onClick={()=>window.desk.route("git",{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}>Git</button>}</>}
         {linkError&&<small role="alert">{linkError}</small>}<h2 title={session.title}>{session.title}</h2>
         <span className="session-live" data-status={observed?.live}>
@@ -106,7 +114,7 @@ function SessionReader({ session, finalOnly, onModeChange }) {
         </span>
       </div>
       <div className="session-reader-context">
-        <span className="session-source"><i className="session-source-dot" data-provider={session.provider}/>{session.providerName}</span>
+        <span className="session-source"><AgentLogo id={session.provider}/>{session.providerName}</span>
         {(ref || worktree) && <div className="session-worktree" title={worktree?.root || session.workspace}>
           <GitBranch size={14}/><span>{worktreeLabel}</span>
           {worktree?.commit && !worktree.branch && <span>分离 HEAD</span>}
@@ -132,9 +140,10 @@ function SessionReader({ session, finalOnly, onModeChange }) {
         </details>
       </div>
     </div>
+    {session.summaryOnly ? <p className="session-reader-notice">仅找到 Antigravity 会话摘要，当前设备没有可读的本地对话记录。</p> :
     <Suspense fallback={<div className="session-reader-scroll" aria-busy="true"><p className="session-reader-notice" role="status">正在读取会话内容…</p></div>}>
       <Transcript key={`${finalOnly}:${transcriptVersion}`} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
-    </Suspense>
+    </Suspense>}
   </section>
 }
 
@@ -152,13 +161,16 @@ function projectGroups(projects, sessions) {
 }
 
 function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
+  const [limit, setLimit] = useState(5)
+  const visible = Math.max(limit, selected ? group.sessions.findIndex(s => s.key === selected.key) + 1 : 0)
   return <div className="session-group">
     <button className="session-project" aria-expanded={expanded} onClick={toggle} title={group.roots.join('\n') || group.name}>
       {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
       {expanded ? <FolderOpen size={16}/> : <Folder size={16}/>}
       <strong>{group.name}</strong><small>{group.sessions.length}</small>
     </button>
-    {expanded && (group.sessions.length ? group.sessions.map(session => <SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession}/>) : <p className="session-group-empty">已加载的记录中暂无会话</p>)}
+    {expanded && (group.sessions.length ? group.sessions.slice(0, visible).map(session => <SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession}/>) : <p className="session-group-empty">已加载的记录中暂无会话</p>)}
+    {expanded && group.sessions.length > visible && <button className="session-expand" onClick={() => setLimit(visible + 25)}>展开更多 · 还有 {group.sessions.length - visible} 条</button>}
   </div>
 }
 
@@ -166,8 +178,10 @@ function SessionRow({ session, selected, selectSession }) {
   const time = Number.isFinite(session.updatedAt) ? dateFormat.format(session.updatedAt) : ''
   const info = [session.providerName, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
-    <i className="session-source-dot" data-provider={session.provider} aria-label={session.providerName}/>
+    <AgentLogo id={session.provider} name={session.providerName}/>
     <strong title={session.title}>{session.title}</strong>
+    {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
+    {session.summaryOnly && <small>摘要</small>}
     {session.archived && <Archive size={13} aria-label="已归档"/>}
   </button>
 }
@@ -180,7 +194,7 @@ async function fetchPages(providers, query, firstSearch = false) {
   return Promise.all(providers.map(async provider => {
     const startSearch = firstSearch || provider.retrySearch
     try {
-      const result = await api.more(provider.id, startSearch ? null : provider.cursor, query)
+      const result = await api.more(provider.id, startSearch && !provider.indexed ? null : provider.cursor, query)
       return { ...provider, ...result, sessions: mergeSessions(startSearch ? [] : provider.sessions, result.sessions), pageError: '', retrySearch: false }
     } catch (error) {
       return { ...provider, sessions: startSearch ? [] : provider.sessions, pageError: ipcMessage(error), retrySearch: startSearch }
@@ -200,8 +214,15 @@ export function HarnessHistory() {
   const [opened, setOpened] = useState({})
   const [search, setSearch] = useState('')
   const [scope,setScope]=useState('')
-  useEffect(()=>window.desk?.on('project',({project,agent,id})=>{
-    setScope(project||'');setSearch('');setProvider(agent||'');setSelectedKey(id?agent+':'+id:'')
+  const [scoped, setScoped] = useState(false)
+  const receivedProject = useRef(false)
+  useEffect(()=>window.desk?.on('project',({project,agent,id,initial})=>{
+    setScope(project || '')
+    setScoped(!!project && !id && !agent && !(initial ?? !receivedProject.current))
+    receivedProject.current = true
+    setSearch('')
+    setProvider(agent || '')
+    setSelectedKey(id ? agent + ':' + id : '')
     if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
   }),[])
   const [selectedKey, setSelectedKey] = useState('')
@@ -256,7 +277,7 @@ export function HarnessHistory() {
   useEffect(() => {
     if (!query || busy) return
     let active = true
-    const ready = catalog.providers.filter(entry => entry.status === 'ready' && (!provider || entry.id === provider))
+    const ready = catalog.providers.filter(entry => entry.status === 'ready' && entry.cursor != null && (!provider || entry.id === provider))
     const timer = setTimeout(async () => {
       const results = await fetchPages(ready, query, true)
       if (active) setSearched({ query, provider, revision, results })
@@ -265,24 +286,36 @@ export function HarnessHistory() {
   }, [query, provider, revision, busy, catalog.providers])
 
   const projects = latestCodex?.projects || catalog.projects
-  const loadedCount = matchingProviders.reduce((count, entry) => count + (entry.id === 'codex'
-    ? mergeSessions(entry.sessions, latestCodex?.sessions || []).length : entry.sessions.length), 0)
-  const sessions = matchingProviders.flatMap(entry => {
-    const found = currentSearch?.results.find(result => result.id === entry.id)?.sessions || []
-    const newest = entry.id === 'codex' ? latestCodex?.sessions || [] : []
-    return mergeSessions(mergeSessions(entry.sessions, newest), found).map(session => ({
-      ...session, provider: entry.id, providerName: entry.name, key: `${entry.id}:${session.id}`
-    }))
-  }).filter(s=>!scope||s.workspace?.replaceAll('\\','/').toLowerCase()===scope.replaceAll('\\','/').toLowerCase()).sort((a, b) => b.updatedAt - a.updatedAt)
+  const sessions = useMemo(() => {
+    const root = workspaceKey(scope)
+    const inScope = value => {
+      if (!value) return false
+      const dir = workspaceKey(value)
+      return dir === root || dir.startsWith(root === '/' ? '/' : root + '/')
+    }
+    const scopedProjects = new Set(projects.filter(p => p.roots.some(dir => workspaceKey(dir) === root)).map(p => p.id))
+    return catalog.providers.flatMap(entry => {
+      if (provider && entry.id !== provider) return []
+      const found = currentSearch?.results.find(result => result.id === entry.id)?.sessions || []
+      const newest = entry.id === 'codex' ? latestCodex : null
+      const base = newest?.indexed ? entry.sessions.filter(s => s.archived) : entry.sessions
+      return mergeSessions(mergeSessions(base, newest?.sessions || []), found).map(session => ({
+        ...session, provider: entry.id, providerName: entry.name, key: entry.id + ':' + session.id
+      }))
+    }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot))
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects])
   const groups = projectGroups(projects, sessions).flatMap(group => {
-    if (!query) return provider === 'claude' && !group.sessions.length ? [] : [group]
+    if (!group.sessions.length) return []
+    if (!query) return [group]
     if ([group.name, ...group.roots].some(text => text.toLocaleLowerCase().includes(query))) return [group]
     const matches = group.sessions.filter(session => [session.title, session.workspace].some(text => text.toLocaleLowerCase().includes(query)))
     return matches.length ? [{ ...group, sessions: matches }] : []
   })
   const namedGroups = groups.filter(group => group.named)
   const directoryGroups = groups.filter(group => !group.named)
-  const selected = groups.flatMap(group => group.sessions).find(session => session.key === selectedKey)
+  const shown = groups.flatMap(group => group.sessions)
+  const selected = shown.find(session => session.key === selectedKey)
   const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
   const recent = sessions.filter(session => !session.archived).slice(0, 5)
   const paged = query ? currentSearch?.results || [] : matchingProviders
@@ -335,8 +368,8 @@ export function HarnessHistory() {
 
   function renderGroup(group) {
     const id = query ? `search:${group.id}` : group.id
-    const expanded = opened[id] ?? (!!query || group.id === firstGroup?.id)
-    return <SessionGroup key={group.id} group={group} expanded={expanded} selected={selected} selectSession={selectSession}
+    const expanded = opened[id] ?? (!!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
+    return <SessionGroup key={id} group={group} expanded={expanded} selected={selected} selectSession={selectSession}
       toggle={() => setOpened(previous => ({ ...previous, [id]: !expanded }))}/>
   }
 
@@ -345,15 +378,20 @@ export function HarnessHistory() {
         <div className="session-list-heading">
           <div className="harness-heading"><h1><img alt="" src={brand} width="25" height="25"/>本机会话</h1><button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button></div>
           <label className="session-search"><Search size={15}/><input type="search" aria-label="搜索项目和会话" placeholder="搜索项目或会话" maxLength={300} value={search} onChange={event => { invalidatePageRequest(); setSearch(event.target.value) }}/></label>
+          {scope && <div className="session-scope" role="group" aria-label="项目范围">
+            <button aria-pressed={!scoped} onClick={() => setScoped(false)}>全部项目</button>
+            <button title={scope} aria-pressed={scoped} onClick={() => setScoped(true)}><Folder size={13}/>{shortWorkspace(scope)}</button>
+          </div>}
           {catalog.providers.length > 0 && <div className="harness-providers" role="group" aria-label="按 Harness 筛选">
             <button className="harness-provider" aria-pressed={!provider} onClick={() => chooseProvider('')}>全部</button>
-            {catalog.providers.map(entry => <button key={entry.id} className="harness-provider" aria-pressed={provider === entry.id}
+            {catalog.providers.map(entry => <button key={entry.id} className="harness-provider" aria-label={entry.name} aria-pressed={provider === entry.id}
               onClick={() => chooseProvider(entry.id)} title={[entry.name, entry.version, entry.message].filter(Boolean).join(' · ')}>
-              <i className="session-source-dot" data-provider={entry.id} data-unavailable={entry.status !== 'ready'}/>{entry.name}
+              <AgentLogo id={entry.id} unavailable={entry.status !== 'ready'}/><span>{entry.name}</span>
+              <span className="compact-name">{entry.id === 'claude' ? 'Claude' : entry.name}</span>
             </button>)}
           </div>}
         </div>
-        <div className="session-list-scroll" aria-busy={busy || searching || moreBusy}>
+        <div key={provider + scoped + scope} className="session-list-scroll" aria-busy={busy || searching || moreBusy}>
           {error && <p className="session-empty error" role="alert">{error}</p>}
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
           {!query && recent.length > 0 && <section className="session-recent" aria-label="最近会话">
@@ -371,11 +409,11 @@ export function HarnessHistory() {
           {remaining.length > 0 && !searching && <div className="session-load-more"><button className="secondary" disabled={busy || moreBusy} onClick={loadMore}>
             {moreBusy ? '正在读取…' : pageError ? '重试' : query ? '搜索更早的会话' : '加载更早会话'}</button></div>}
         </div>
-        {catalog.providers.some(entry => entry.version) && <div className="session-list-footer" title={catalog.providers.map(entry => [entry.name, entry.version, entry.message].filter(Boolean).join(' ')).join('\n')}>
-          <span>已加载 {loadedCount} 条</span><span>{catalog.providers.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
+        {catalog.providers.length > 0 && <div className="session-list-footer" title={catalog.providers.map(entry => [entry.name, entry.version, entry.message].filter(Boolean).join(' ')).join('\n')}>
+          <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{catalog.providers.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={`${selected.key}:${revision}`} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>阅读本地会话</h2><p>{recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择 Codex 或 Claude Code 的会话。'}</p>
-        {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><MessagesSquare size={15}/><span>{session.title}</span></button>)}</div>}
+      {selected ? <SessionReader key={`${selected.key}:${revision}`} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>阅读本地会话</h2><p>{recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+        {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
   </section>
 }

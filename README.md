@@ -4,7 +4,7 @@
 
 <h1 align="center">Harness Sessions</h1>
 
-<p align="center">按项目搜索和阅读本机的 Codex 与 Claude Code 会话。</p>
+<p align="center">按项目搜索和阅读本机的 Codex、Claude Code 与 Antigravity 会话。</p>
 
 <p align="center">
   <a href="https://github.com/hongmengchen/harness-sessions/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hongmengchen/harness-sessions?color=08796f&amp;label=release"></a>
@@ -37,7 +37,40 @@ TUI 用方向键选择、Enter 查看、Esc 返回、q 退出。普通命令不�
 
 ## 使用
 
-支持分页浏览、切换最终消息与完整记录、查看工具调用、文件变更和 Git 工作树。需要对应 Agent 的本地历史，Codex 使用本机 CLI 的 app-server，Claude Code 使用 Claude Agent SDK。
+支持分页浏览、切换最终消息与完整记录、查看工具调用、文件变更和 Git 工作树。程序只读取本地历史，不会向 Agent 发送提示词。打开插件时默认浏览全部项目。若 Desk 选有项目，搜索框下方可切换当前项目与全部项目。页脚只统计当前筛选范围内已载入的记录，项目默认展开前 5 条，可继续展开。
+
+| 来源 | 列表与阅读 |
+| --- | --- |
+| Codex | 只读查询 `$CODEX_HOME/state_5.sqlite` 中未归档的主会话元数据，结合桌面项目分配和 Git 工作树指针归组。数据库缺失或结构不兼容时回退到官方 [App Server](https://developers.openai.com/codex/app-server/)。正文、归档和详情仍经本机 Codex CLI 读取。 |
+| Claude Code | 使用 Claude Agent SDK 分页读取。 |
+| Antigravity | 读取 `~/.gemini/{antigravity,antigravity-cli,antigravity-insiders}` 下的 `conversation_summaries.db` 和 `brain/<id>/.system_generated/logs/transcript_full.jsonl`，兼容 `transcript.jsonl`。记录按需分段读取，只有索引的记录标注“摘要”。仅 CLI 来源可使用 `agy --resume`，桌面会话不自动转交 CLI。 |
+
+Codex 和 Antigravity 的内部索引可能随客户端版本变化。Codex 实时状态取决于本机 App Server 可见范围，独立进程可能看不到桌面端正在运行的轮次。下面的可选 Hook 可补充状态。云端记录、仅有加密文件的记录和子代理内部线程不保证可见。
+
+```powershell
+node cli.cjs list --agent antigravity --json
+node cli.cjs read --agent antigravity --id "会话ID" --final --json
+```
+
+TUI 按 `g` 选择 Antigravity。项目筛选保留原始工作树路径，以便在原位置继续会话。
+
+### 可选的 Codex 状态 Hook
+
+默认不安装。列表及项目识别无需 Hook。按 [Codex Hooks 文档](https://developers.openai.com/codex/hooks/) 将 `electron/codex-hook.cjs` 复制到一个长期保留的本地目录，在已有的 `$CODEX_HOME/hooks.json` 的 `hooks` 对象中合并以下事件。把示例中的脚本路径换成实际绝对路径，保留其他已有配置。使用支持对应事件的 Codex 版本，在 Codex 中审核并启用。移除这些条目即可停用。
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}],
+    "Stop": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}],
+    "Interrupt": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}]
+  }
+}
+```
+
+脚本只在 `%LOCALAPPDATA%/hmck/harness-sessions/codex-events` 中按会话 UUID 覆盖保存最近的状态、时间和可用的轮次 UUID。它不保存提示词、回复或路径，不联网。15 分钟以上的信号不再作为实时状态使用，文件可自行删除。没有收到结束事件时可能短暂显示“处理中”。
+
+Agent 图标仅标识数据来源。Codex 使用 OpenAI.Codex 官方 Windows 包的 Square44x44Logo，另两个来自 [Claude](https://claude.com/icon.png) 和 [Google Antigravity](https://antigravity.google/assets/image/antigravity-logo.png)。品牌及图标归各自权利人所有，项目 MIT 许可不涵盖这些标识。
 
 在最新版本的 Assets 中选择名称含 `Setup` 的 `.exe`，安装到当前账户，从开始菜单打开。在设置中选择外观、检查更新和下载新版本。可从 Windows 已安装的应用中卸载。Release 同时包含 SHA256SUMS.txt 和供 Desk 自动加载的插件包。
 
@@ -45,7 +78,7 @@ TUI 用方向键选择、Enter 查看、Esc 返回、q 退出。普通命令不�
 
 ## 开发
 
-Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`、`npm run smoke`，然后用 `npm start` 打开。`npm run dist` 生成安装包，`npm run plugin` 只打包插件。版本写入 package.json 和 plugin.json，同步锁文件。推送对应 v 版本标签触发 Windows 测试与发布。
+Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`、`npm run test:ui`、`npm run smoke`，然后用 `npm start` 打开。`npm run dist` 生成安装包，`npm run plugin` 只打包插件。版本写入 package.json 和 plugin.json，同步锁文件。推送对应 v 版本标签触发 Windows 测试与发布。
 
 业务代码在 src 和 electron，runtime 是宿主协议 v1 的独立运行层快照。插件协议见 [开发指南](https://github.com/hongmengchen/harness-desk/blob/main/PLUGINS.md)。
 
