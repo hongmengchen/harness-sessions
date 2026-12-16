@@ -14,6 +14,7 @@ const source = (id,n)=>({id, status:'ready', version:'1.0',name:['Codex','Claude
 const catalog={projects:[{id:'demo',name:'demo',roots:['C:\\demo']},{id:'other',name:'repo',roots:['C:\\repo']}],providers:agentNames.map((id,i)=>source(id,[35,9,8][i]))}
 ipcMain.handle('plugin',(_,method,agent)=> {
  if(method==='harness-list')return catalog
+ if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
  if(method==='harness-read')return {messages:[{role:'assistant',blocks:[{text:agent+' Example'}]}],cursor:null}
  if(method==='harness-inspect')return {live:'unknown'}
@@ -49,12 +50,29 @@ app.whenReady().then(async()=>{
  assert.equal(await js('document.querySelectorAll(".session-group .session-row").length'),30)
  await click('.session-scope button')
  await click('[aria-label="Antigravity"]')
+ await click('.session-views button:last-child')
+ assert.equal(await js('document.querySelectorAll(".session-recent button").length'),8)
+ assert.equal(await js('document.querySelectorAll(".session-project").length'),0)
+ wc.send('tool:project',{fromTray:true,agent:'antigravity',id:'antigravity0'})
+ await wait('document.querySelector(".session-recent [aria-current=true]") !== null')
  await click('.session-recent button')
  await wait(text('.session-reader-scroll')+'?.includes("antigravity Example")')
+ await click('.session-views button:first-child')
+ assert.equal(await js('document.querySelectorAll(".session-row[aria-current=true]").length'),1)
+ assert.ok(await js(text('.session-reader-scroll')+'?.includes("antigravity Example")'))
+ await click('.harness-provider')
+ wc.send('tool:session-view','recent')
+ await wait('document.querySelectorAll(".session-recent time").length===52')
+ assert.ok(await js('Array.from(document.querySelectorAll(".session-recent time"),e=>Date.parse(e.dateTime)).every((v,i,a)=>i===0||a[i-1]>=v)'))
+ if(process.env.SESSION_PREVIEW){
+   await delay(260)
+   fs.writeFileSync(process.env.SESSION_PREVIEW.replace('.png','-recent.png'),(await wc.capturePage()).resize({width:960}).toPNG())
+ }
  for(const width of [215,246,292,378]){
    await js('document.documentElement.style.setProperty("--split","'+width+'px")')
-   assert.ok(await js('[".harness-providers",".session-list-scroll",".session-scope"].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})'),'Overflow at '+width)
+   assert.ok(await js('[".harness-providers",".session-list-scroll",".session-scope",".session-views",".session-row"].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})'),'Overflow at '+width)
  }
+ await click('[aria-label="Antigravity"]')
  nativeTheme.themeSource='light'
  await js('const input=document.querySelector("input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"工作树");input.dispatchEvent(new Event("input",{bubbles:true}))')
  await wait(text('.session-list-footer')+'?.includes("匹配 1 条")')

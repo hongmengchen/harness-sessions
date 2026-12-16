@@ -1,5 +1,5 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search } from 'lucide-react'
+import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
+import { Archive, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
@@ -174,15 +174,29 @@ function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
   </div>
 }
 
-function SessionRow({ session, selected, selectSession }) {
-  const time = Number.isFinite(session.updatedAt) ? dateFormat.format(session.updatedAt) : ''
+const TimeContext = React.createContext(0)
+function relativeTime(value, now) {
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  const minutes = Math.floor((now-value)/60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return minutes+'m'
+  if (minutes < 1440) return Math.floor(minutes/60)+'h'
+  return Math.floor(minutes/1440)+'d'
+}
+
+function SessionRow({ session, selected, selectSession, project }) {
+  const now = React.useContext(TimeContext)
+  const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
   const info = [session.providerName, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
-    <strong title={session.title}>{session.title}</strong>
+    <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
     {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
     {session.summaryOnly && <small>摘要</small>}
     {session.archived && <Archive size={13} aria-label="已归档"/>}
+    <time title={time || '更新时间未知'} dateTime={time ? new Date(session.updatedAt).toISOString() : undefined}>
+      {time ? relativeTime(session.updatedAt,now) : '—'}
+    </time>
   </button>
 }
 
@@ -215,14 +229,49 @@ export function HarnessHistory() {
   const [search, setSearch] = useState('')
   const [scope,setScope]=useState('')
   const [scoped, setScoped] = useState(false)
+  const [view,setView] = useState('projects')
+  const [now,setNow] = useState(Date.now)
+  const [visibleCount,setVisibleCount] = useState(60)
+  const scroll = useRef(null)
+  const positions = useRef({})
   const receivedProject = useRef(false)
-  useEffect(()=>window.desk?.on('project',({project,agent,id,initial})=>{
-    setScope(project || '')
+  const viewRevision = useRef(0)
+  function changeView(next) {
+    viewRevision.current++
+    setView(next)
+    window.desk.invoke('list-view',next).catch(e=>setError(ipcMessage(e)))
+  }
+  useEffect(()=>{
+    const revision = viewRevision.current
+    window.desk.invoke('list-view').then(value=>{
+      if (viewRevision.current === revision && value === 'recent') setView(value)
+    }).catch(e=>setError(ipcMessage(e)))
+    const off = window.desk.on('list-view',value=>{viewRevision.current++;setView(value)})
+    const fromTray = window.desk.on('session-view',value=>{if(value==='projects'||value==='recent') changeView(value)})
+    const tick = ()=>{if(!document.hidden)setNow(Date.now())}
+    const timer = setInterval(tick,30000)
+    document.addEventListener('visibilitychange',tick)
+    return ()=>{clearInterval(timer);document.removeEventListener('visibilitychange',tick);off();fromTray()}
+  },[])
+  useLayoutEffect(()=>{
+    const el=scroll.current
+    const key=JSON.stringify([provider,scoped,scope,search])
+    const saved=positions.current[view]
+    el.scrollTop=saved?.key===key ? saved.top : 0
+    el.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'})
+    return ()=>{positions.current[view]={key,top:el.scrollTop}}
+  },[view,provider,scoped,scope,search])
+
+  const catalogRef = useRef(catalog)
+  catalogRef.current = catalog
+  useEffect(()=>window.desk?.on('project',({project,agent,id,initial,fromTray})=>{
+    if (!fromTray) setScope(project || '')
     setScoped(!!project && !id && !agent && !(initial ?? !receivedProject.current))
     receivedProject.current = true
     setSearch('')
     setProvider(agent || '')
     setSelectedKey(id ? agent + ':' + id : '')
+    if(fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
     if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
   }),[])
   const [selectedKey, setSelectedKey] = useState('')
@@ -317,7 +366,10 @@ export function HarnessHistory() {
   const shown = groups.flatMap(group => group.sessions)
   const selected = shown.find(session => session.key === selectedKey)
   const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
-  const recent = sessions.filter(session => !session.archived).slice(0, 5)
+  const timeline = view === 'recent' ? groups.flatMap(g=>g.sessions.map(session=>({session,project:g.name})))
+    .sort((a,b)=>(b.session.updatedAt || 0)-(a.session.updatedAt || 0)) : []
+  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selected.key)+1 : 0)
+  const recent = shown.filter(session=>!session.archived).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,3)
   const paged = query ? currentSearch?.results || [] : matchingProviders
   const remaining = paged.filter(entry => entry.status === 'ready' && (entry.cursor != null || entry.retrySearch))
   const searching = !!query && !currentSearch
@@ -368,7 +420,7 @@ export function HarnessHistory() {
 
   function renderGroup(group) {
     const id = query ? `search:${group.id}` : group.id
-    const expanded = opened[id] ?? (!!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
+    const expanded = opened[id] ?? (group.sessions.includes(selected) || !!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
     return <SessionGroup key={id} group={group} expanded={expanded} selected={selected} selectSession={selectSession}
       toggle={() => setOpened(previous => ({ ...previous, [id]: !expanded }))}/>
   }
@@ -390,25 +442,31 @@ export function HarnessHistory() {
               <span className="compact-name">{entry.id === 'claude' ? 'Claude' : entry.name}</span>
             </button>)}
           </div>}
+          <div className="session-views" role="group" aria-label="会话视图">
+            <button aria-pressed={view==='projects'} onClick={()=>changeView('projects')}><Folders size={14}/>按项目</button>
+            <button aria-pressed={view==='recent'} onClick={()=>changeView('recent')}><Clock3 size={14}/>最近更新</button>
+          </div>
         </div>
-        <div key={provider + scoped + scope} className="session-list-scroll" aria-busy={busy || searching || moreBusy}>
+        <TimeContext.Provider value={now}>
+        <div ref={scroll} className="session-list-scroll" aria-busy={busy || searching || moreBusy}>
           {error && <p className="session-empty error" role="alert">{error}</p>}
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
-          {!query && recent.length > 0 && <section className="session-recent" aria-label="最近会话">
-            <h2 className="session-list-label">最近会话</h2>
-            {recent.map(session => <SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession}/>)}
+          {view==='recent' && timeline.length>0 && <section className="session-recent" aria-label="最近更新的会话">
+            {timeline.slice(0,end).map(({session,project})=><SessionRow key={session.key} session={session} project={project} selected={selected} selectSession={selectSession}/>)}
+            {timeline.length>end && <button className="session-expand" onClick={()=>setVisibleCount(end+60)}>展开更多 · 还有 {timeline.length-end} 条</button>}
           </section>}
           {searching && <p className="session-empty" role="status">正在搜索会话…</p>}
           {!groups.length && !searching && <p className="session-empty" role="status">{busy ? '正在检测 Harness 并读取项目…' : query ? (remaining.length ? '当前范围暂无匹配。' : '没有匹配的项目或会话。') : '暂无会话。'}</p>}
-          {namedGroups.length > 0 && <section className="session-projects" aria-label="项目"><h2 className="session-list-label">项目</h2>{namedGroups.map(renderGroup)}</section>}
-          {directoryGroups.length > 0 && <details key={query ? 'search-directories' : 'directories'} className="session-directories" open={!!query || !namedGroups.length}>
+          {view==='projects' && namedGroups.length > 0 && <section className="session-projects" aria-label="项目">{namedGroups.map(renderGroup)}</section>}
+          {view==='projects' && directoryGroups.length > 0 && <details key={query ? 'search-directories' : 'directories'} className="session-directories" open={!!query || !namedGroups.length || directoryGroups.some(g=>g.sessions.includes(selected))}>
             <summary>其他工作目录 <small>{directoryGroups.length}</small></summary>
             {directoryGroups.map(renderGroup)}
           </details>}
           {pageError && <p className="session-empty error" role="alert">{pageError}</p>}
-          {remaining.length > 0 && !searching && <div className="session-load-more"><button className="secondary" disabled={busy || moreBusy} onClick={loadMore}>
+          {timeline.length <= end && remaining.length > 0 && !searching && <div className="session-load-more"><button className="secondary" disabled={busy || moreBusy} onClick={loadMore}>
             {moreBusy ? '正在读取…' : pageError ? '重试' : query ? '搜索更早的会话' : '加载更早会话'}</button></div>}
         </div>
+        </TimeContext.Provider>
         {catalog.providers.length > 0 && <div className="session-list-footer" title={catalog.providers.map(entry => [entry.name, entry.version, entry.message].filter(Boolean).join(' ')).join('\n')}>
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{catalog.providers.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}

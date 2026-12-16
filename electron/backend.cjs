@@ -13,18 +13,35 @@ exports.start = async ({ handle, dir, emit }) => {
     const fs = require('node:fs/promises')
     const file = path.join(dir, 'settings.json')
     mkdirSync(dir, { recursive: true })
-    let finalOnly
-    try { finalOnly = JSON.parse(await fs.readFile(file, 'utf8')).finalOnly }
+    let settings = {}
+    try { settings = JSON.parse(await fs.readFile(file, 'utf8')) }
     catch (err) { if (err.code !== 'ENOENT') throw err }
+    async function change(key, value, event) {
+      const next = { ...settings, [key]: value }
+      await fs.writeFile(file + '.tmp', JSON.stringify(next))
+      await fs.rename(file + '.tmp', file)
+      settings = next
+      emit(event, value)
+    }
     handle('mode', async (_, value, migrate) => {
-      if (typeof value === 'boolean' && (!migrate || finalOnly === undefined)) {
-        await fs.writeFile(file + '.tmp', JSON.stringify({finalOnly:value}))
-        await fs.rename(file + '.tmp', file)
-        finalOnly = value
-        emit('mode',value)
-      }
-      return finalOnly ?? true
+      if (typeof value === 'boolean' && (!migrate || settings.finalOnly === undefined)) await change('finalOnly',value,'mode')
+      return settings.finalOnly ?? true
     })
+    handle('list-view', async (_, value) => {
+      if (value === 'projects' || value === 'recent') await change('listView',value,'list-view')
+      return settings.listView === 'recent' ? 'recent' : 'projects'
+    })
+
+    // Reuse the existing catalog refresh. Only titles and identifiers reach the tray.
+    const previews = new Map()
+    function updatePreview(id, sessions) {
+      previews.set(id, sessions.filter(s => !s.archived && Number.isFinite(s.updatedAt))
+        .sort((a,b) => b.updatedAt - a.updatedAt).slice(0,5)
+        .map(s => ({ agent:id, id:s.id, title:s.title, updatedAt:s.updatedAt })))
+    }
+    function publishPreview() {
+      emit('session-tray', [...previews.values()].flat().sort((a,b) => b.updatedAt - a.updatedAt).slice(0,5))
+    }
     const harnessHistory = createHarnessHistory({ git })
   handle('locate',async (_,agent,id)=>{
     const {providers}=await harnessHistory.list()
@@ -40,11 +57,16 @@ exports.start = async ({ handle, dir, emit }) => {
     }
     throw Error('找不到对应的本地会话')
   })
-  handle('harness-list', event => {
-    return harnessHistory.list()
+  handle('harness-list', async () => {
+    const data = await harnessHistory.list()
+    for (const provider of data.providers) updatePreview(provider.id, provider.sessions)
+    publishPreview()
+    return data
   })
-  handle('harness-recent', event => {
-    return harnessHistory.recent()
+  handle('harness-recent', async () => {
+    const page = await harnessHistory.recent()
+    if (page) { updatePreview('codex', page.sessions); publishPreview() }
+    return page
   })
   handle('harness-more', (event, provider, cursor, search) => {
     return harnessHistory.more(provider, cursor, search)

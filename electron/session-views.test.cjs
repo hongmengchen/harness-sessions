@@ -1,0 +1,38 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {panel}=require('../runtime/tray-panel.cjs')
+
+test('tray routes sessions, keeps titles in a submenu and supports legacy plugins',()=>{
+  const clicks=[]
+  const tool={id:'viewer',contributes:{provides:'session'},views:true,preview:[
+    {title:'A&B\n'+'很长'.repeat(60),agent:'claude',id:'one',updatedAt:1000}
+  ]}
+  const make=tools=>panel({product:'Desk',desk:true,open:(...args)=>clicks.push(args),tools,now:1501000})
+  const menu=make([tool])
+  menu.find(r=>r.label==='会话 · 最近更新').click()
+  const item=menu.find(r=>r.label==='继续阅读').submenu[0]
+  assert.match(item.label,/^A&&B .+… +· +claude +· +25m$/)
+  item.click()
+  assert.deepEqual(clicks,[['viewer','recent'],['viewer',null,{agent:'claude',id:'one'}]])
+  assert.equal(make([]).some(r=>r.label==='继续阅读'),false)
+  assert(make([{...tool,views:false}]).some(r=>r.label==='打开会话'))
+})
+
+test('list view and transcript mode persist independently and preserve unknown preferences',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-pref-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const file=path.join(dir,'settings.json')
+  await fs.writeFile(file,JSON.stringify({finalOnly:false,keep:123}))
+  const methods={},events=[]
+  const start=()=>require('./backend.cjs').start({dir,handle:(key,fn)=>methods[key]=v=>fn(null,v),emit:(...args)=>events.push(args)})
+  await start()
+  assert.equal(await methods['list-view'](),'projects')
+  assert.equal(await methods.mode(),false)
+  await methods['list-view']('recent')
+  await methods.mode(true)
+  await start()
+  assert.equal(await methods['list-view']('invalid'),'recent')
+  assert.deepEqual(events,[['list-view','recent'],['mode',true]])
+  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{keep:123,listView:'recent',finalOnly:true})
+})
