@@ -9,14 +9,40 @@ const root=path.resolve(__dirname,'../bundled/harness-sessions')
 const agentNames=['codex','claude','antigravity']
 const source = (id,n)=>({id, status:'ready', version:'1.0',name:['Codex','Claude Code','Antigravity'][agentNames.indexOf(id)], cursor:null,sessions:Array.from({length:n},(_,i)=>({
   title:['开发工具与插件','桌面端性能测试','整理项目文档','新建应用界面','更新发布工作流','跨项目搜索','支持工作树会话','项目待办'][(i+2*agentNames.indexOf(id))%8],
-  updatedAt:Date.now()-i*360000-agentNames.indexOf(id)*60000,id:id+i,projectId:i<5?'demo':'other',workspace:i<5?'C:\\demo':'C:\\worktrees\\repo'
+  updatedAt:Date.now()-i*360000-agentNames.indexOf(id)*60000,id:id+i,projectId:id+(i<5?':demo':':other'),workspace:i<5?'C:\\demo':'C:\\worktrees\\repo'
 }))})
 const catalog={projects:[{id:'demo',name:'demo',roots:['C:\\demo']},{id:'other',name:'repo',roots:['C:\\repo']}],providers:agentNames.map((id,i)=>source(id,[35,9,8][i]))}
-ipcMain.handle('plugin',(_,method,agent)=> {
- if(method==='harness-list')return catalog
+for(const p of catalog.providers){
+ p.projects=catalog.projects.map(proj=>({...proj,id:p.id+':'+proj.id,name:p.id+' '+proj.name}))
+}
+catalog.projects=catalog.providers.flatMap(p=>p.projects)
+let reads=0
+ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
+ if(method==='harness-list')return {...catalog,providers:catalog.providers
+    .filter(p=>agent!=='archived'||p.id!=='antigravity')
+    .map(p=>({...p,sessions:p.sessions.filter(s=>!!s.archived===(agent==='archived'))}))}
+ if(method==='harness-change'){
+  const p=catalog.providers.find(p=>p.id===agent)
+  const session=p.sessions.find(s=>s.id===id)
+  assert.equal(session.updatedAt,final)
+  if(cursor==='delete')p.sessions=p.sessions.filter(s=>s!==session)
+  else session.archived=cursor==='archive'
+  _.sender.send('tool:session-changed',{provider:agent,id,action:cursor})
+  return true
+ }
+ if(method==='codex-hooks'){
+   const result={present:agent==='install',changed:agent!=='status'}
+   if(result.changed)_.sender.send('tool:codex-hooks',result)
+   return result
+ }
  if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
- if(method==='harness-read')return {messages:[{role:'assistant',blocks:[{text:agent+' Example'}]}],cursor:null}
+ if(method==='harness-read'){
+  assert.equal(direction,'latest')
+  reads++
+  const messages=Array.from({length:18},(_,i)=>({role:i%2?'assistant':'user',blocks:[{text:(cursor?'Earlier':agent+' Example')+' '+i}]}))
+  return {messages,cursor:cursor===null?100:null}
+ }
  if(method==='harness-inspect')return {live:'unknown'}
  return null
 })
@@ -44,12 +70,22 @@ app.whenReady().then(async()=>{
  assert.equal(await js('document.querySelectorAll(".session-group .session-row").length'),10)
  assert.ok(await js('[...document.querySelectorAll(".agent-logo")].every(i=>i.complete && i.naturalWidth>0)'))
 
+ await wait(text('.codex-hooks button')+'?.includes("安装")')
+ await click('.codex-hooks button')
+ await wait(text('.codex-hooks')+'?.includes("/hooks")')
+ await click('.codex-hooks button')
+ await wait(text('.codex-hooks')+'?.includes("已移除")')
  await click('.session-scope button:last-child')
  assert.ok(await js(text('.session-list-footer')+'?.includes("30 条")'))
  await click('.session-expand')
  assert.equal(await js('document.querySelectorAll(".session-group .session-row").length'),30)
  await click('.session-scope button')
- await click('[aria-label="Antigravity"]')
+ for(const provider of ['Claude Code','Antigravity','Codex','Antigravity']){
+   await click('[aria-label="'+provider+'"]')
+   const names=await js('Array.from(document.querySelectorAll(".session-project strong"),el=>el.textContent)')
+   const prefix=provider.split(' ')[0].toLowerCase()
+   assert.deepEqual(names,[prefix+' demo',prefix+' repo'])
+ }
  await click('.session-views button:last-child')
  assert.equal(await js('document.querySelectorAll(".session-recent button").length'),8)
  assert.equal(await js('document.querySelectorAll(".session-project").length'),0)
@@ -57,6 +93,15 @@ app.whenReady().then(async()=>{
  await wait('document.querySelector(".session-recent [aria-current=true]") !== null')
  await click('.session-recent button')
  await wait(text('.session-reader-scroll')+'?.includes("antigravity Example")')
+ await delay(150)
+ assert.equal(reads,1)
+ assert.ok(await js('(()=>{const el=document.querySelector(".session-reader-scroll");return el.scrollTop>0 && el.scrollHeight-el.clientHeight-el.scrollTop<2})()'))
+ await js('document.querySelector(".session-reader-scroll").scrollTop=0')
+ const top=await js('document.querySelector("article.session-message").getBoundingClientRect().top')
+ await click('.history-prepend button')
+ await wait(text('.session-reader-scroll')+'?.includes("Earlier 0")')
+ assert.equal(reads,2)
+ assert.ok(await js('Math.abs(document.querySelectorAll("article.session-message")[18].getBoundingClientRect().top-'+top+')<2'))
  await click('.session-views button:first-child')
  assert.equal(await js('document.querySelectorAll(".session-row[aria-current=true]").length'),1)
  assert.ok(await js(text('.session-reader-scroll')+'?.includes("antigravity Example")'))
@@ -76,6 +121,26 @@ app.whenReady().then(async()=>{
  nativeTheme.themeSource='light'
  await js('const input=document.querySelector("input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"工作树");input.dispatchEvent(new Event("input",{bubbles:true}))')
  await wait(text('.session-list-footer')+'?.includes("匹配 1 条")')
+ await click('.session-recent button')
+ await wait(text('.session-reader-controls')+'?.includes("如何删除")')
+ assert.equal(await js('document.querySelector(".session-delete")'),null)
+ await click('[aria-label="Codex"]')
+ await click('.session-recent button')
+ await wait(text('.session-reader-controls')+'?.includes("归档")')
+ assert.equal(await js('document.querySelector(".session-delete")'),null)
+ for(const action of ['restore','delete']){
+   await click('.session-reader-controls .session-updated')
+   await wait(text('.session-list-footer')+'?.includes("34 条")')
+   await click('[aria-label="已归档"]')
+   await wait(text('.session-list-footer')+'?.includes(" 1 条")')
+   await click('.session-recent button')
+   await wait(text('.session-reader-controls')+'?.includes("永久删除")')
+   await click(action==='restore'?'.session-reader-controls .session-updated':'.session-delete')
+   await wait(text('.session-list-footer')+'?.includes(" 0 条")')
+   await click('[aria-label="返回本机会话"]')
+   await wait(text('.session-list-footer')+'?.includes("'+(action==='restore'?35:34)+' 条")')
+   await click('.session-recent button')
+ }
  console.log('Session UI: passed')
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})

@@ -32,6 +32,12 @@ exports.start = async ({ handle, dir, emit }) => {
       return settings.listView === 'recent' ? 'recent' : 'projects'
     })
 
+    handle('codex-hooks', async (native, action) => {
+      const result = await require('./codex-hook-settings.cjs').manageHooks(native, dir, action)
+      if (result.changed) emit('codex-hooks', result)
+      return result
+    })
+
     // Reuse the existing catalog refresh. Only titles and identifiers reach the tray.
     const previews = new Map()
     function updatePreview(id, sessions) {
@@ -57,10 +63,14 @@ exports.start = async ({ handle, dir, emit }) => {
     }
     throw Error('找不到对应的本地会话')
   })
-  handle('harness-list', async () => {
+  handle('harness-list', async (_, scope) => {
     const data = await harnessHistory.list()
     for (const provider of data.providers) updatePreview(provider.id, provider.sessions)
     publishPreview()
+    if (scope === 'archived') return { ...data, providers: await harnessHistory.archived(data.providers) }
+    if (scope === 'active') return { ...data, providers: data.providers.map(p => ({
+      ...p, sessions: p.sessions.filter(s => !s.archived), cursor: null
+    })) }
     return data
   })
   handle('harness-recent', async () => {
@@ -71,8 +81,17 @@ exports.start = async ({ handle, dir, emit }) => {
   handle('harness-more', (event, provider, cursor, search) => {
     return harnessHistory.more(provider, cursor, search)
   })
-  handle('harness-read', (event, provider, id, cursor, finalOnly) => {
-    return harnessHistory.read(provider, id, cursor, finalOnly === true)
+  handle('harness-read', (event, provider, id, cursor, finalOnly, direction) => {
+    return harnessHistory.read(provider, id, cursor, finalOnly === true, direction === 'latest')
+  })
+  handle('harness-change', async (native, provider, id, action, updatedAt) => {
+    const changed = await harnessHistory.change(native, provider, id, action, updatedAt)
+    if (changed) {
+      previews.set(provider, (previews.get(provider) || []).filter(s => s.id !== id))
+      publishPreview()
+      emit('session-changed', { provider, id, action })
+    }
+    return changed
   })
   handle('harness-inspect', (event, provider, id) => {
     return harnessHistory.inspect(provider, id)

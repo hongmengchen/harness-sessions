@@ -1,8 +1,9 @@
 export const api = {
-  list: () => window.desk.invoke('harness-list'),
+  list: archived => window.desk.invoke('harness-list', archived ? 'archived' : 'active'),
   recent: () => window.desk.invoke('harness-recent'),
   more: (provider, cursor, search) => window.desk.invoke('harness-more', provider, cursor, search),
-  read: (provider, id, cursor, finalOnly) => window.desk.invoke('harness-read', provider, id, cursor, finalOnly),
+  read: (provider, id, cursor, finalOnly) => window.desk.invoke('harness-read', provider, id, cursor, finalOnly, 'latest'),
+  change: (session, action) => window.desk.invoke('harness-change', session.provider, session.id, action, session.updatedAt),
   inspect: (provider, id) => window.desk.invoke('harness-inspect', provider, id),
   copyRef: ref => window.desk.invoke('harness-copy-ref', ref),
   openLink: href => window.desk.invoke('harness-open-link', href)

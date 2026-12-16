@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 const test = require('node:test')
 const { createHarnessHistory: createHistory } = require('./harness-history.cjs')
 const createHarnessHistory = options => createHistory({
-  antigravity: { list: async () => ({available: false}) }, ...options
+  codexIndex: null, antigravity: { list: async () => ({available: false}) }, ...options
 })
 const { createProjectIndex } = require('./harness-projects.cjs')
 
@@ -80,7 +80,7 @@ test('prefers Codex project IDs and legacy assignments to workdir matching', () 
   assert.equal(index.projectFor('codex', { id: 'saved', workspace: 'D:\\isolated-checkout' }), 'codex:native')
   assert.equal(index.projectFor('codex', { id: 'loose', workspace: 'C:\\work' }), 'unassigned')
   assert.equal(index.projectFor('codex', { id: 'loose', workspace: '', nativeProject: 'native' }), 'codex:native')
-  assert.equal(index.projectFor('claude', { workspace: 'c:/work/INFRA/subdir' }), 'codex:infra')
+  assert.equal(index.projectFor('claude', { workspace: 'c:/work/INFRA/subdir' }), null)
   assert.equal(index.projectFor('claude', { workspace: 'C:\\work-other' }), null)
 })
 
@@ -196,7 +196,7 @@ test('surfaces Codex file changes and Claude tool output as expandable activity'
   assert.equal(claude.messages[1].blocks[0].text, 'Output')
 })
 
-test('starts with recent pages and refreshes new Codex sessions independently of history pagination', async () => {
+test('loads the entire Claude catalog independently of Codex pagination', async () => {
   const claudeCalls = []
   const allClaude = Array.from({ length: 30 }, (_, i) => ({ sessionId: `claude-${i}`, summary: `Session ${i}`, lastModified: 2000 - i }))
   const old = { id: 'old', name: 'Already listed', updatedAt: 100 }
@@ -215,24 +215,23 @@ test('starts with recent pages and refreshes new Codex sessions independently of
     readCodex: async (_file, id) => ({ items: [{ type: 'agentMessage', text: id }], cursor: null }),
     loadClaude: async () => ({ listSessions: async ({ offset, limit }) => {
       claudeCalls.push({ offset, limit })
-      return allClaude.slice(offset, offset + limit)
+      return allClaude.slice(offset, limit == null ? undefined : offset + limit)
     } })
   })
 
   const { providers: [codex, claude] } = await history.list()
   assert.deepEqual(codex.sessions.map(session => session.id), ['old'])
-  assert.equal(claude.sessions.length, 24)
-  assert.deepEqual(claudeCalls, [{ offset: 0, limit: 25 }])
+  assert.equal(claude.sessions.length, 30)
+  assert.deepEqual(claudeCalls, [{ offset: 0, limit: undefined }])
   const recent = await history.recent()
   assert.deepEqual(recent.sessions.map(session => session.id), ['new', 'old'])
   assert.equal((await history.read('codex', 'new')).messages[0].blocks[0].text, 'new')
   assert.equal((await history.more('codex', codex.cursor)).sessions[0].archived, true)
-  const older = await history.more('claude', claude.cursor)
-  assert.equal(older.sessions[0].id, 'claude-24')
-  assert.equal(older.cursor, null)
+  assert.equal(claude.sessions.at(-1).id, 'claude-29')
+  assert.equal(claude.cursor, null)
 })
 
-test('searches older records by project and returns the remaining cursor after a bounded scan', async () => {
+test('finds old Claude projects without borrowing the name of a parent Codex project', async () => {
   const allClaude = Array.from({ length: 242 }, (_, i) => ({
     sessionId: `session-${i}`, summary: `Session ${i}`, cwd: i === 241 ? 'C:\\infra\\services' : 'C:\\other', lastModified: 500 - i
   }))
@@ -240,13 +239,15 @@ test('searches older records by project and returns the remaining cursor after a
     detect,
     desktopProjects: async () => ({}),
     listCodex: async () => ({ projects: [{ id: 'infra', name: '基础设施', roots: [{ path: 'C:\\infra' }] }], threads: [] }),
-    loadClaude: async () => ({ listSessions: async ({ offset, limit }) => allClaude.slice(offset, offset + limit) })
+    loadClaude: async () => ({ listSessions: async ({ offset, limit }) => allClaude.slice(offset, limit == null ? undefined : offset + limit) })
   })
 
-  await history.list()
-  const first = await history.more('claude', null, '基础设施')
-  assert.deepEqual(first, { sessions: [], cursor: 240 })
-  const second = await history.more('claude', first.cursor, '基础设施')
+  const { providers: [codex, claude] } = await history.list()
+  assert.deepEqual(codex.projects.map(p => p.name), ['基础设施'])
+  assert.deepEqual(claude.projects.map(p => p.name), ['other', 'services'])
+  assert.equal(claude.sessions.length, 242)
+  assert.deepEqual(await history.more('claude', null, '基础设施'), { sessions: [], cursor: null })
+  const second = await history.more('claude', null, 'services')
   assert.deepEqual(second.sessions.map(session => session.id), ['session-241'])
   assert.equal(second.cursor, null)
 })

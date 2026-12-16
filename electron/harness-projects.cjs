@@ -10,14 +10,20 @@ function directoryKey(directory) {
   return directory.replace(/\/+$/, '') || '/'
 }
 
-async function readDesktopProjects() {
-  const home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))
+async function readDesktopProjects(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))) {
   try {
     const state = JSON.parse(await readFile(path.join(home, '.codex-global-state.json'), 'utf8'))
     const maps = state['app-server-project-id-by-legacy-project-id-by-host'] || {}
     const mapping = Object.entries(maps).find(([host]) => host.startsWith('local:') && directoryKey(host.slice(6)) === directoryKey(home))?.[1]
+    const owner = state['electron-renderer-content-owner']
+    const sidebar = state['electron-owner-atoms:' + owner] || state['electron-persisted-atom-state'] || {}
+    const preferences = sidebar['flat-project-sidebar-preferences-v1'] || {}
+    const saved = sidebar['unified-sidebar-project-order-v1']
+    const order = Array.isArray(saved) ? saved.map(id=>String(id).replace(/^codex:project:/,'')).filter(id=>state['local-projects']?.[id]) : []
     return {
-      projects: state['local-projects'], order: state['project-order'], mapping,
+      preferences, pins: sidebar['app-server-pinned-thread-order-v1'] ?? state['pinned-thread-ids'],
+      pinnedProjects: state['pinned-project-ids'], threadOrders: state['sidebar-project-thread-orders'],
+      projects: state['local-projects'], order: order.length ? order : state['project-order'], mapping,
       assignments: state['thread-project-assignments'], projectless: state['projectless-thread-ids']
     }
   } catch {
@@ -25,7 +31,7 @@ async function readDesktopProjects() {
   }
 }
 
-function createProjectIndex(native = [], desktop = {}) {
+function createProjectIndex(native = [], desktop = {}, sections = []) {
   const projects = new Map()
   const aliases = new Map()
   const add = (id, name, roots) => {
@@ -52,19 +58,84 @@ function createProjectIndex(native = [], desktop = {}) {
     .sort((a, b) => b.root.length - a.root.length)
 
   function projectFor(provider, session) {
-    if (provider === 'codex') {
-      const nativeId = `codex:${session.nativeProject}`
-      if (projects.has(nativeId)) return nativeId
-      if (projectless.has(session.id)) return 'unassigned'
-      const assigned = aliases.get(desktop.assignments?.[session.id]?.projectId)
-      if (assigned) return assigned
-    }
+    if (provider !== 'codex') return null
+    const nativeId = `codex:${session.nativeProject}`
+    if (projects.has(nativeId)) return nativeId
+    if (projectless.has(session.id)) return 'unassigned'
+    const assigned = aliases.get(desktop.assignments?.[session.id]?.projectId)
+    if (assigned) return assigned
     const directory = directoryKey(session.mainRoot || session.workspace)
     const matching = roots.find(({ root }) => directory === root || directory.startsWith(root === '/' ? '/' : root + '/'))
     return matching?.id || null
   }
 
-  return { projects: [...projects.values()], projectFor }
+  const sectionGroups = new Map(sections.filter(s => s.name).map(s => [
+    s.id, { id: 'codex:section:' + s.id, name: s.name, roots: [] }
+  ]))
+  const prefs = desktop.preferences || {}
+  const pins = ranks(desktop.pins)
+  const chatSort = prefs.chatSortMode
+  const projectSort = prefs.projectSortMode
+  const manual = ids => ranks((Array.isArray(ids) ? ids : []).map(id=>aliases.get(id) || 'codex:'+id))
+  const threadOrders = new Map(Object.entries(desktop.threadOrders || {}).map(([id,value])=>[
+    aliases.get(id) || 'codex:'+id, ranks(value?.threadIds)
+  ]))
+  function decorate(session) {
+    const projectId = projectFor('codex',session)
+    const pin = pins.get(session.id) ?? (session.pinned ? pins.size : undefined)
+    const section = sectionGroups.get(session.sectionId)
+    const order = threadOrders.get(projectId)?.get(session.id)
+    return { ...session,projectId,
+      ...(section && { groupId: section.id }),
+      ...(pin !== undefined && {pin}),
+      ...(chatSort === 'created_at' && session.createdAt && {sortStamp:session.createdAt}),
+      ...((!chatSort || chatSort==='manual' || chatSort==='custom') && order!==undefined && {position:order}) }
+  }
+  function ordered(sessions) {
+    const sorted = orderProjects([...projects.values()], sessions, projectSort, manual(desktop.pinnedProjects), manual(order))
+    return [...sectionGroups.values()].filter(g => sessions.some(s => s.groupId === g.id && s.pin == null)).concat(sorted)
+  }
+  return { projects: [...projects.values()], projectFor, decorate, ordered }
 }
 
-module.exports = { createProjectIndex, readDesktopProjects, directoryKey }
+function ranks(ids) {
+  return new Map((Array.isArray(ids) ? ids : []).map((id,i)=>[id,i]))
+}
+
+function orderProjects(projects, sessions, sort, pins = new Map(), order = new Map()) {
+  const last = new Map()
+  for (const s of sessions) last.set(s.projectId, Math.max(last.get(s.projectId)||0, s.updatedAt||0))
+  const rank = (m,id) => m.get(id) ?? Number.MAX_SAFE_INTEGER
+  return [...projects].sort((a,b)=>{
+    const pinned = rank(pins,a.id)-rank(pins,b.id)
+    if (pinned) return pinned
+    if (['updated_at','last_updated'].includes(sort)) return (last.get(b.id)||0)-(last.get(a.id)||0)
+    if (['alphabetical','name'].includes(sort)) return a.name.localeCompare(b.name)
+    return rank(order,a.id)-rank(order,b.id)
+  })
+}
+
+// Only group Claude sessions with the exact cwd returned by its own SDK.
+// A nested Claude project must not inherit the name of a Codex workspace.
+function directoryProjects(provider,sessions,configured=[]) {
+  const projects = new Map(configured.map(p=>[p.id,p]))
+  const byRoot = new Map()
+  for(const p of configured) for(const root of p.roots) byRoot.set(directoryKey(root),p.id)
+  const rows = sessions.map(session=>{
+    const key=directoryKey(session.workspace)
+    const native=session.nativeProject && provider+':'+session.nativeProject
+    const projectId = session.supplemental ? provider + ':extra' :
+      (projects.has(native) && native) || byRoot.get(key) || native || provider + ':dir:' + key
+    if(!projects.has(projectId)) {
+      const roots=session.roots?.length ? session.roots : session.workspace ? [session.workspace] : []
+      const name=session.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || '未归入项目'
+      projects.set(projectId, session.supplemental
+        ? {id:projectId,name:'其他本地记录',roots:[],supplemental:true}
+        : {id:projectId,name,roots})
+    }
+    return {...session,projectId}
+  })
+  return {projects:[...projects.values()],sessions:rows}
+}
+
+module.exports = { createProjectIndex, readDesktopProjects, directoryKey, directoryProjects, orderProjects, ranks }

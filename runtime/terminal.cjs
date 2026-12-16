@@ -77,7 +77,7 @@ function screen(api,o){
 }
 async function main(root,adapter){
  const manifest=require(path.join(root,'plugin.json'))
- const options=Object.fromEntries([...['json','help','version','yes','final'].map(k=>[k,{type:'boolean'}]),...['project','agent','start','end','skill','search','page','limit','id','cursor'].map(k=>[k,{type:'string'}])])
+ const options=Object.fromEntries([...['json','help','version','yes','final','latest'].map(k=>[k,{type:'boolean'}]),...['project','agent','start','end','skill','search','page','limit','id','cursor'].map(k=>[k,{type:'string'}])])
  let parsed
  try{parsed=parseArgs({options,allowPositionals:true})}catch(e){usage(e.message)}
  const {values:o,positionals:[cmd=adapter.home,...extra]}=parsed

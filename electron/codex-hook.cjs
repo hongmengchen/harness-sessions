@@ -6,51 +6,88 @@ const { randomUUID } = require('node:crypto')
 const folder = path.join(process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'),
   'hmck', 'harness-sessions', 'codex-events')
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
-const states = new Map([['UserPromptSubmit', 'working'], ['Stop', 'done'], ['Interrupt', 'stopped']])
+const states = new Map([
+  ['UserPromptSubmit', 'working'], ['PreToolUse', 'working'], ['PermissionRequest', 'waiting'],
+  ['PostToolUse', 'working'], ['Stop', 'done'], ['Interrupt', 'stopped']
+])
+const events = [...states.keys()]
+const active = live => live === 'working' || live === 'waiting'
+const ttl = 15 * 60 * 1000
+
+async function read(id, dir) {
+  if (typeof id !== 'string' || !uuid.test(id)) return
+  try {
+    const data = JSON.parse(await fs.readFile(path.join(dir, id + '.json'), 'utf8'))
+    const age = Date.now() - data.at
+    if (Number.isFinite(data.at) && age >= 0 && age < ttl &&
+        (active(data.live) || ['done', 'stopped'].includes(data.live))) return data
+  } catch { /* no valid signal */ }
+}
 
 async function record(event, dir = folder) {
   const { session_id: id, hook_event_name: name, turn_id: turn } = event
-  if (!uuid.test(id) || typeof id !== 'string' || event.agent_id) return
-  const live = states.get(name)
-  if (!live) return
-  const file = path.join(dir, id + '.json')
+  if (typeof id !== 'string' || !uuid.test(id) || event.agent_id || !states.has(name)) return
   const turnId = typeof turn === 'string' && uuid.test(turn) ? turn : null
-  if (live !== 'working' && turnId) {
-    const last = await fs.readFile(file, 'utf8').then(JSON.parse).catch(() => null)
-    if (last?.turnId && last.turnId !== turnId && last.live === 'working') return
+  const at = Date.now()
+  const question = name === 'PreToolUse' && event.tool_name === 'request_user_input'
+  const live = question ? 'waiting' : states.get(name)
+  await fs.mkdir(dir, {recursive:true, mode:0o700})
+  const file = path.join(dir, id + '.json')
+  // Parallel tool completions must not race a terminal event for the same turn.
+  const lock = file + '.lock'
+  for (let i = 0; ; i++) {
+    try { await fs.mkdir(lock); break } catch (e) {
+      if (e.code !== 'EEXIST' || i >= 20) return
+      if (i === 0 && at - (await fs.stat(lock).catch(() => null))?.mtimeMs > 5000) await fs.rmdir(lock).catch(() => {})
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
   }
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 })
   const tmp = path.join(dir, randomUUID() + '.tmp')
   try {
-    await fs.writeFile(tmp, JSON.stringify({ live, turnId, at: Date.now() }), { flag: 'wx', mode: 0o600 })
+    const last = await read(id, dir)
+    if (last && name !== 'UserPromptSubmit') {
+      if (last.turnId && turnId && last.turnId !== turnId) return
+      if (!active(last.live) && active(live)) return
+      if (last.question && active(live) && event.tool_name !== 'request_user_input') return
+      if (last.live === 'waiting' && name === 'PreToolUse' && !question) return
+      if (last.at > at && active(live)) return
+    }
+    if (name === 'UserPromptSubmit' && last?.turnId && turnId === last.turnId) return
+    const next = {live, ...(question && {question:true}), turnId: turnId || (name !== 'UserPromptSubmit' && last?.turnId) || null, at}
+    await fs.writeFile(tmp, JSON.stringify(next), {flag:'wx', mode:0o600})
     await fs.rename(tmp, file)
-  } finally { await fs.unlink(tmp).catch(() => {}) }
+  } finally {
+    await fs.unlink(tmp).catch(() => {})
+    await fs.rmdir(lock).catch(() => {})
+  }
+}
+
+async function recentEvent(id, dir = folder) {
+  const data = await read(id, dir)
+  if (data) return {live:data.live, at:data.at}
 }
 
 async function recentEvents(dir = folder) {
   const files = await fs.readdir(dir).catch(() => [])
-  const events = new Map()
-  await Promise.all(files.filter(f => f.endsWith('.json') && uuid.test(f.slice(0,-5))).map(async file => {
-    try {
-      const { live, at } = JSON.parse(await fs.readFile(path.join(dir,file), 'utf8'))
-      const age = Date.now() - at
-      if (age >= 0 && age < 15 * 60 * 1000 && ['working','done','stopped'].includes(live)) {
-        events.set(file.slice(0,-5), { live, at })
-      }
-    } catch { /* optional, never block history */ }
+  const result = new Map()
+  await Promise.all(files.filter(f => f.endsWith('.json')).map(async file => {
+    const id = file.slice(0,-5)
+    const signal = await recentEvent(id, dir)
+    if (signal) result.set(id, signal)
   }))
-  return events
+  return result
 }
 
 async function main() {
   process.stdin.setEncoding('utf8')
   let data = ''
+  let oversized = false
   for await (const chunk of process.stdin) {
-    if (data.length + chunk.length > 1024 * 1024) return
-    data += chunk
+    if (data.length + chunk.length > 1024 * 1024) oversized = true
+    if (!oversized) data += chunk
   }
-  await record(JSON.parse(data))
+  if (!oversized) await record(JSON.parse(data))
 }
 
 if (require.main === module) main().catch(() => {})
-module.exports = { record, recentEvents }
+module.exports = { events, active, record, recentEvent, recentEvents }

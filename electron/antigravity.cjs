@@ -2,13 +2,14 @@ const path = require('node:path')
 const { homedir } = require('node:os')
 const { fileURLToPath } = require('node:url')
 const { createReadStream } = require('node:fs')
-const { readdir, stat } = require('node:fs/promises')
+const { directoryProjects, orderProjects, ranks } = require('./harness-projects.cjs')
+const { readJsonTail } = require('./harness-pagination.cjs')
+const { readdir, stat, readFile } = require('node:fs/promises')
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
-function workspace(value) {
+function workspace(uri) {
   try {
-    const [uri] = JSON.parse(value)
     const url = new URL(uri)
     if (url.protocol !== 'file:' || url.host) return ''
     url.pathname = url.pathname.replace(/^\/([a-z])%3a/i, '/$1:')
@@ -20,7 +21,9 @@ function summaries(root) {
   const { DatabaseSync } = require('node:sqlite')
   const db = new DatabaseSync(path.join(root, 'conversation_summaries.db'), { readOnly: true })
   try {
-    return db.prepare(`SELECT conversation_id AS id, title, substr(preview,1,160) AS preview,
+    const columns = db.prepare('pragma table_info(conversation_summaries)').all()
+    const project = columns.some(c=>c.name==='project_id') ? 'project_id' : 'NULL'
+    return db.prepare(`SELECT ${project} AS projectId, conversation_id AS id, title, substr(preview,1,160) AS preview,
       workspace_uris, last_modified_time, nesting_depth, step_count
       FROM conversation_summaries`).all()
   } finally { db.close() }
@@ -84,44 +87,93 @@ async function readPage(file, cursor = 0, finalOnly = false, limit = 40) {
   } finally { input.destroy() }
 }
 
-function createAntigravity(base = path.join(homedir(), '.gemini')) {
+async function readJson(file) {
+  try { return JSON.parse(await readFile(file,'utf8')) } catch { return {} }
+}
+function parse(value, fallback) {
+  if (typeof value === 'string') { try { value=JSON.parse(value) } catch {} }
+  return Array.isArray(value) ? value : fallback
+}
+async function projectSettings(base,storage) {
+  const dir=path.join(base,'config','projects')
+  const files=await readdir(dir,{withFileTypes:true}).catch(()=>[])
+  const projects=[]
+  for(const entry of files) {
+    if(!entry.isFile() || !entry.name.endsWith('.json')) continue
+    const project=await readJson(path.join(dir,entry.name))
+    if (!project?.id || !project.name || project.sidecar) continue
+    const roots=parse(project.projectResources?.resources,[]).map(resource=>
+      workspace(resource?.gitFolder?.folderUri || resource?.folder?.folderUri || resource?.folderUri)).filter(Boolean)
+    projects.push({id:'antigravity:'+project.id,name:String(project.name),roots})
+  }
+  const prefs=storage ? await readJson(storage) : {}
+  const priority=ids=>ranks(parse(ids,[]).map(id=>'antigravity:'+id))
+  return {projects,pins:priority(prefs?.pinnedProjectIds),order:priority(prefs?.projectsOrder),
+    sort:prefs?.projectsFolderSortBy || (prefs?.projectsOrder?'manual':'last_updated')}
+}
+
+function createAntigravity(base, storage) {
+  if(!base) {
+    base=path.join(process.env.GEMINI_CLI_HOME || homedir(),'.gemini')
+    const appData=process.env.APPDATA || (process.platform==='darwin' ? path.join(homedir(),'Library','Application Support') : process.env.XDG_CONFIG_HOME || path.join(homedir(),'.config'))
+    storage=path.join(appData,'Antigravity','app_storage.json')
+  }
   let records = new Map()
   async function list() {
     const next = new Map()
-    let available = false
+    const prefs=await projectSettings(base,storage)
+    let available = !!prefs.projects.length
+    let desktopIndex = false
     for (const folder of ['antigravity','antigravity-cli','antigravity-insiders']) {
       const root = path.join(base, folder)
       const ids = await readdir(path.join(root, 'brain')).catch(() => [])
       let rows = []
-      try { rows = summaries(root); available = true } catch { /* older builds only have logs */ }
+      try {
+        rows = summaries(root)
+        available = true
+        if (folder === 'antigravity') desktopIndex = true
+      } catch { /* older builds only have logs */ }
       const known = new Set(rows.map(row => row.id))
       for (const id of ids) if (!known.has(id)) rows.push({ id })
       for (const row of rows) {
         const { id } = row
         if (!uuid.test(id) || row.nesting_depth > 0) continue
         const log = await transcript(root, id)
-        if (!log && (!row.step_count || next.has(id))) continue
-        if (next.get(id)?.file) continue
+        if (next.has(id)) {
+          // An additional log may fill in missing text, but must not overwrite desktop metadata.
+          if (log && !next.get(id).file) {
+            next.get(id).file = log.file
+            next.get(id).session.summaryOnly = false
+          }
+          continue
+        }
+        if (!log && !row.step_count && !row.title && !row.preview && !row.projectId) continue
         let title = row.title?.trim() || row.preview?.trim()
         if (!title && log) {
           const page = await readPage(log.file, 0, true, 1).catch(() => null)
           title = page?.messages[0]?.blocks[0]?.text
         }
+        const roots=parse(row.workspace_uris,[]).map(workspace).filter(Boolean)
         const session = {
           id, title: title?.replace(/\s+/g,' ').slice(0,160) || '未命名会话',
-          workspace: workspace(row.workspace_uris),
+          workspace: roots[0] || '', roots, nativeProject:row.projectId,
           updatedAt: Date.parse(row.last_modified_time?.replace(' ', 'T')) || log?.info.mtimeMs || 0,
+          ...(desktopIndex && (folder !== 'antigravity' || !known.has(id)) && { supplemental: true }),
           summaryOnly: !log, canResume: folder === 'antigravity-cli'
         }
         next.set(id, { session, file: log?.file })
       }
     }
     records = next
-    return { available: available || !!next.size, sessions: [...next.values()].map(r => r.session) }
+    const data=directoryProjects('antigravity',[...next.values()].map(r=>r.session),prefs.projects)
+    data.projects=orderProjects(data.projects,data.sessions,prefs.sort,prefs.pins,prefs.order)
+      .sort((a,b) => Number(!!a.supplemental) - Number(!!b.supplemental))
+    return { available: available || !!next.size, ...data }
   }
-  async function read(id, cursor, finalOnly) {
+  async function read(id, cursor, finalOnly, latest) {
     const file = records.get(id)?.file
     if (!file) throw Error('Antigravity 只提供了摘要，未找到本地可读的对话记录。')
+    if(latest) return readJsonTail(file,cursor,row=>message(row,finalOnly),finalOnly?20:40)
     return readPage(file, cursor, finalOnly)
   }
   async function revision(id) {

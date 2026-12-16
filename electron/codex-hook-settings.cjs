@@ -1,0 +1,106 @@
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { homedir } = require('node:os')
+const { createHash, randomUUID } = require('node:crypto')
+const { findHarness } = require('./harness-cli.cjs')
+const { events } = require('./codex-hook.cjs')
+
+const label = 'Harness Sessions · Codex 状态'
+const own = h => h?.type === 'command' && h.statusMessage === label &&
+  typeof h.command === 'string' && h.command.endsWith(' --hmck-session-status')
+
+async function contents(file) {
+  try {
+    const info = await fs.lstat(file)
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) throw Error('请检查 hooks.json 的文件类型和大小。')
+    return await fs.readFile(file, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    return null
+  }
+}
+
+function command(node, script) {
+  if (!node || !path.isAbsolute(node) || (process.platform === 'win32' && !/\.exe$/i.test(node))) {
+    throw Error('未找到 Node.js 可执行文件。请安装 Node.js 后重试。')
+  }
+  const quote = value => {
+    if (/[\r\n\0]/.test(value)) throw Error('路径不受支持。')
+    if (process.platform === 'win32') return "'" + value.replaceAll("'", "''") + "'"
+    return "'" + value.replaceAll("'", "'\\''") + "'"
+  }
+  if (process.platform === 'win32' && /^[A-Za-z]:[\\/\w.~-]+$/.test(node) && !/["%$`!]/.test(script)) {
+    return node.replaceAll('\\','/') + ' "' + script.replaceAll('\\','/') + '" --hmck-session-status'
+  }
+  const prefix = process.platform === 'win32' ? '& ' : ''
+  return prefix + quote(node) + ' ' + quote(script) + ' --hmck-session-status'
+}
+
+async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness) {
+  if (!['status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或 Codex 目录。')
+  const file = path.join(home, 'hooks.json')
+  const original = await contents(file)
+  let config
+  try { config = original === null ? {} : JSON.parse(original.replace(/^\uFEFF/, '')) }
+  catch { throw Error('无法解析 hooks.json，未修改。') }
+  const object = v => v && typeof v === 'object' && !Array.isArray(v)
+  if (!object(config) || ('hooks' in config && !object(config.hooks))) throw Error('hooks.json 格式异常，未修改。')
+  const hooks = config.hooks ||= {}
+  const installed = []
+  for (const name of events) {
+    if (!(name in hooks)) continue
+    if (!Array.isArray(hooks[name]) || hooks[name].some(group => !Array.isArray(group?.hooks))) {
+      throw Error('无法合并 ' + name + '，请检查 hooks.json。')
+    }
+    hooks[name] = hooks[name].filter(group => {
+      if (!group.hooks.some(own)) return true
+      installed.push(name)
+      group.hooks = group.hooks.filter(h => !own(h))
+      return group.hooks.length > 0
+    })
+    if (installed.includes(name) && !hooks[name].length) delete hooks[name]
+  }
+  const present = installed.length > 0
+  if (action === 'status' || (action === 'remove' && !present)) return {present}
+  const install = action === 'install'
+  const source = await fs.readFile(path.join(__dirname,'codex-hook.cjs'), 'utf8')
+  const digest = createHash('sha256').update(source).digest('hex').slice(0,16)
+  const script = path.join(dir,'hooks','codex-hook-' + digest + '.cjs')
+  const cmd = install ? command((await detect('node')).file, script) : ''
+  if (install) {
+    for (const name of events) {
+      const groups = hooks[name] ||= []
+      if (groups.some(g => g.hooks.some(h => /harness-sessions[\\/]codex-hook\.cjs/i.test(h.command)))) {
+        throw Error('检测到手动配置的会话 Hook，请先核对并移除旧条目，避免重复执行。')
+      }
+      // Avoid starting another process before every tool invocation.
+      const match = name === 'PreToolUse' ? {matcher:'^request_user_input$'} : {}
+      groups.push({...match,hooks:[{type:'command',command:cmd,statusMessage:label,timeout:3,
+        ...(name === 'PostToolUse' && {async:true})}]})
+    }
+  }
+  const result = await native('confirm', {
+    type:'question', title:'Harness Sessions', message: install ? '安装 Codex 状态 Hook？' : '移除会话工具的 Codex Hook？',
+    detail:[file, install ? cmd : '', events.join(' · '), install ?
+      '在本机记录会话状态、时间和轮次标识，不保存正文，不参与审批。需在 Codex 中审核后才会生效。' :
+      '保留其他工具的 Hook 和原有会话。', '修改前备份已有配置，不更改信任设置。'].filter(Boolean).join('\n\n'),
+    buttons:['取消', install ? '安装' : '移除'], defaultId:0, cancelId:0, noLink:true
+  })
+  if (result?.response !== 1) return {present}
+  if (install) {
+    await fs.mkdir(path.dirname(script), {recursive:true,mode:0o700})
+    if (await contents(script) === null) await fs.writeFile(script,source,{flag:'wx',mode:0o600})
+    if (await contents(script) !== source) throw Error('Hook 脚本内容与预期不符，未修改配置。')
+  }
+  await fs.mkdir(home,{recursive:true,mode:0o700})
+  const tmp = file + '.' + randomUUID() + '.tmp'
+  try {
+    await fs.writeFile(tmp,JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600})
+    if (original !== null) await fs.writeFile(file+'.hmck-'+randomUUID()+'.bak',original,{flag:'wx',mode:0o600})
+    if (await contents(file) !== original) throw Error('确认期间 hooks.json 已被修改，请重新核对。')
+    await fs.rename(tmp,file)
+  } finally { await fs.unlink(tmp).catch(()=>{}) }
+  return {present:install,changed:true}
+}
+
+module.exports = { manageHooks }

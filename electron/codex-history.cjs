@@ -1,5 +1,5 @@
 const { createInterface } = require('node:readline')
-const { stat } = require('node:fs/promises')
+const { stat, realpath } = require('node:fs/promises')
 const { version } = require('../plugin.json')
 const { spawnHarness } = require('./harness-cli.cjs')
 const { collectSessions } = require('./harness-pagination.cjs')
@@ -38,7 +38,7 @@ async function withAppServer(file, operation) {
     if (stopped) return Promise.reject(stopped)
     const requestId = ++id
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => stop(new Error('Codex App Server 读取超时。')), 30000)
+      const timeout = setTimeout(() => stop(new Error('Codex App Server 请求超时，请刷新核实结果。')), 30000)
       pending.set(requestId, (error, result, rpcError) => {
         clearTimeout(timeout)
         pending.delete(requestId)
@@ -96,10 +96,16 @@ function listCodexHistory(file) {
   return withAppServer(file, async call => {
     const [projects, recent] = await Promise.all([
       pages(call, 'project/list', {}).catch(() => []),
-      threadPage(call, false, null)
+      pages(call,'thread/list',{sortKey:'updated_at', modelProviders:[], sourceKinds, archived:false})
     ])
-    return { projects, threads: recent.sessions, cursor: { active: recent.cursor ?? false, archived: null } }
+    return { projects, threads:recent, cursor:{active:false,archived:null} }
   })
+}
+
+function listCodexArchived(file) {
+  return withAppServer(file, call => pages(call, 'thread/list', {
+    sortKey: 'updated_at', modelProviders: [], sourceKinds, archived: true
+  }))
 }
 
 function listCodexRecent(file) {
@@ -120,14 +126,26 @@ function listCodexMore(file, cursor, match) {
   })
 }
 
-function readCodexItems(file, threadId, cursor, limit) {
+function readCodexItems(file, threadId, cursor, limit, latest=false) {
   return withAppServer(file, async call => {
-    if (typeof cursor !== 'number') {
+    // Some App Server builds only expose turn pagination. Keep its cursor
+    // distinct so the next request never passes it to the item endpoint.
+    const viaTurns = latest && typeof cursor === 'string' && cursor.startsWith('turns:')
+    if (!viaTurns && typeof cursor !== 'number') {
       try {
-        const page = await call('thread/items/list', { threadId, cursor, limit })
-        return { items: page.data.map(row => row.item), cursor: page.nextCursor }
+        const page = await call('thread/items/list', { threadId, cursor, limit, sortDirection:latest?'desc':'asc' })
+        return { items: (latest ? page.data.reverse() : page.data).map(row => row.item), cursor: page.nextCursor }
       } catch (error) {
         if (cursor || !error.unsupported) throw error
+      }
+    }
+    if (latest) {
+      const page = await call('thread/turns/list', {
+        threadId, cursor: viaTurns ? cursor.slice(6) : null, limit: 3, itemsView: 'full', sortDirection: 'desc'
+      })
+      return {
+        items: page.data.reverse().flatMap(turn => turn.items),
+        cursor: page.nextCursor ? 'turns:' + page.nextCursor : null
       }
     }
     // Older App Servers expose history as part of thread/read.
@@ -139,20 +157,47 @@ function readCodexItems(file, threadId, cursor, limit) {
   })
 }
 
-function readCodexTurns(file, threadId, cursor, limit, itemsView = 'full') {
+function readCodexTurns(file, threadId, cursor, limit, itemsView = 'full', latest=false) {
   return withAppServer(file, async call => {
     if (typeof cursor !== 'number') {
       try {
-        const page = await call('thread/turns/list', { threadId, cursor, limit, itemsView, sortDirection: 'asc' })
-        return { turns: page.data, cursor: page.nextCursor }
+        const page = await call('thread/turns/list', { threadId, cursor, limit, itemsView, sortDirection: latest?'desc':'asc' })
+        return { turns: latest ? page.data.reverse() : page.data, cursor: page.nextCursor }
       } catch (error) {
         if (cursor || !error.unsupported) throw error
       }
     }
+    if(latest)throw Error('当前 Codex 暂不支持倒序分页，请更新 Codex。')
     const { thread } = await call('thread/read', { threadId, includeTurns: true })
     const offset = cursor ?? 0
     const end = offset + limit
     return { turns: thread.turns.slice(offset, end), cursor: end < thread.turns.length ? end : null }
+  })
+}
+
+async function codexAction(file, threadId, action, expected, archived) {
+  return withAppServer(file, async call => {
+    const { thread } = await call('thread/read', { threadId, includeTurns: false })
+    const { data } = await call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'notLoaded' })
+    if (!['idle','notLoaded'].includes(thread.status?.type) || data[0]?.status === 'inProgress') {
+      throw Error('会话可能仍在运行，请先在 Codex 中结束任务。')
+    }
+    const path = require('node:path')
+    const home = path.resolve(process.env.CODEX_HOME || path.join(require('node:os').homedir(), '.codex'))
+    const folder = archived ? 'archived_sessions' : 'sessions'
+    const relative = thread.path && path.relative(await realpath(path.join(home, folder)), await realpath(thread.path))
+    if (thread.id !== threadId || !relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw Error('无法核实 Codex 会话或归档位置，请刷新列表。')
+    }
+    const info = await stat(thread.path)
+    if (!info.isFile()) throw Error('无法核实会话文件。')
+    const revision = JSON.stringify([thread.path, thread.cwd, thread.name, thread.updatedAt, info.size, info.mtimeMs])
+    if (action === 'check') return revision
+    if (expected !== revision) throw Error('确认期间会话已变化，请刷新后重试。')
+    if (!(archived ? ['unarchive','delete'] : ['archive']).includes(action)) throw Error('不支持的操作。')
+    const { active, recentEvent } = require('./codex-hook.cjs')
+    if (active((await recentEvent(threadId))?.live)) throw Error('会话已恢复活动。')
+    await call('thread/' + action, { threadId })
   })
 }
 
@@ -173,4 +218,4 @@ function readCodexState(file, threadId) {
   })
 }
 
-module.exports = { listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }
+module.exports = { codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }
