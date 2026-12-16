@@ -14,11 +14,18 @@ function snapshot(home) {
     const projects = db.prepare('SELECT id, name FROM projects ORDER BY position').all()
     const roots = db.prepare('SELECT project_id, path FROM project_roots ORDER BY position').all()
     for (const project of projects) project.roots = roots.filter(r => r.project_id === project.id)
-    const threads = db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId,
-      name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
+    const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row=>row.name))
+    const hasSections = columns.has('thread_section_id') && columns.has('section_position') &&
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thread_sections'").get()
+    const sections = hasSections ? db.prepare('SELECT id,name FROM thread_sections').all() : []
+    const section = hasSections ? 'thread_section_id AS sectionId, section_position AS sectionPosition,' : ''
+    const pinned = columns.has('is_pinned') ? 'is_pinned AS pinned,' : ''
+    const created = columns.has('created_at_ms') ? 'created_at_ms' : 'NULL'
+    const threads = db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
+      ${section} ${pinned} name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
       FROM threads WHERE archived=0 AND source IN ('cli','vscode','exec','appServer','app_server','unknown')
       AND attached_thread_parent_id IS NULL ORDER BY stamp DESC,id`).all()
-    return { projects, threads }
+    return { projects, threads, sections }
   } finally {
     db.close()
   }
@@ -41,8 +48,8 @@ async function mainRoot(home, cwd) {
 }
 
 async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))) {
-  const { projects, threads } = snapshot(home)
-  if (!threads.length) throw Error('Codex index unavailable')
+  const { projects, threads, sections } = snapshot(home)
+  if (!threads.length && !projects.length) throw Error('Codex index unavailable')
   const events = await recentEvents()
   const roots = new Map()
   for (const t of threads) {
@@ -52,7 +59,7 @@ async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join
     if (!roots.has(t.cwd)) roots.set(t.cwd, mainRoot(home, t.cwd))
   }
   await Promise.all(threads.map(async t => { t.mainRoot = await roots.get(t.cwd) }))
-  return { projects, threads, indexed: true, cursor: { active: false, archived: null } }
+  return { projects, threads, sections, indexed: true, cursor: { active: false, archived: null } }
 }
 
 module.exports = { readIndex }

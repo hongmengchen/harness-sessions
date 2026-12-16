@@ -8,7 +8,10 @@ const { randomUUID } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const { readIndex } = require('./codex-index.cjs')
 const { createAntigravity } = require('./antigravity.cjs')
-const { createHarnessHistory } = require('./harness-history.cjs')
+const { createHarnessHistory: createHistory } = require('./harness-history.cjs')
+const createHarnessHistory = options => createHistory({
+  codexIndex: null, loadClaude: async () => ({ listSessions: async () => [] }), ...options
+})
 const { record, recentEvents } = require('./codex-hook.cjs')
 
 function temp(t) {
@@ -71,6 +74,11 @@ test('Antigravity reads UTF-8 CRLF pages, tools, broken tail and summary-only en
   assert.equal(provider.sessions.length,2)
   assert.equal(provider.sessions[0].workspace,dir)
   assert.equal(provider.sessions.find(x=>x.id===other).summaryOnly,true)
+  const tail=await h.read('antigravity',id,null,true,true)
+  assert.equal(tail.messages.length,20)
+  assert.equal(tail.messages[0].blocks[0].text,'回答21')
+  assert.equal(tail.messages.at(-1).blocks[0].text,'回答40')
+  assert.equal((await h.read('antigravity',id,tail.cursor,true,true)).messages.at(-1).blocks[0].text,'回答20')
   const page=await h.read('antigravity',id,null,true)
   assert.equal(page.messages[0].blocks[0].text,'中文')
   assert.equal(page.messages.length,40)

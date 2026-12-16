@@ -32,6 +32,10 @@
 .session-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--session-panel); border-right: 1px solid var(--session-line); }
 .session-list-heading { padding: 16px 16px 12px; border-bottom: 1px solid var(--session-line); }
 .harness-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.harness-heading .harness-refresh:first-of-type { margin-left: auto; }
+.session-delete-guide { color: var(--session-muted); font-size: 12px; line-height: 1.7; margin-top: 8px; overflow-wrap: anywhere; }
+.session-delete-guide code { display: block; color: var(--session-text); user-select: text; }
+.session-reader-controls .session-delete { color: var(--warn); }
 .harness-heading h1 { margin: 0; font-size: 18px; font-weight: 650; }
 .harness-refresh { width: 30px; height: 30px; border-radius: 7px; }
 .session-search {
@@ -146,6 +150,9 @@
 .session-directories small { margin-left: 4px; }
 .session-load-more { padding: 12px 4px 4px; }
 .session-load-more button { width: 100%; height: 32px; }
+.codex-hooks { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; width: 100%; }
+.codex-hooks button { padding: 3px 5px; border-radius: 4px; font: inherit; font-size: 11px; color: var(--accent); }
+.codex-hooks span { overflow-wrap: anywhere; }
 .session-list-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; padding: 10px 13px; border-top: 1px solid var(--session-line); color: var(--session-muted); font-size: 10px; }
 
 .session-reader { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -206,7 +213,9 @@
 .session-details dt { color: var(--session-muted); }
 .session-details dd { margin: 0; color: var(--session-text); overflow-wrap: anywhere; }
 
-.session-reader-scroll { padding: 26px clamp(20px, 4.4vw, 70px) 46px; }
+.history-prepend { min-height: 40px; display: grid; align-items: center; }
+.history-prepend .session-reader-notice { margin: 0; padding: 0; text-align: center; }
+.session-reader-scroll { overflow-anchor: none; padding: 26px clamp(20px, 4.4vw, 70px) 46px; }
 .session-reader-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .transcript-flow { display: flex; flex-direction: column; gap: 26px; max-width: 748px; margin: 0 auto; }
 .session-placeholder { display: grid; align-content: center; justify-items: center; gap: 14px; color: var(--session-muted); }

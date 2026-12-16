@@ -3,7 +3,7 @@ const {run,usage,projectKey}=require('./runtime/terminal.cjs')
 const {spawn}=require('node:child_process')
 const adapter={
  home:'list',commands:['list','read','inspect','resume'],
- help:'list [--search TEXT] [--page N] [--limit N] | read [--final] [--cursor JSON] | inspect | resume  [--agent codex|claude|antigravity] [--id ID]',
+ help:'list [--search TEXT] [--page N] [--limit N] | read [--latest] [--final] [--cursor JSON] | inspect | resume  [--agent codex|claude|antigravity] [--id ID]',
  hints:'Enter 阅读   / 搜索   c Codex   d Claude Code   g Antigravity   a 全部   n 下一页   p 上一页',
  keys:{c:'codex',d:'claude',g:'antigravity',a:'all',n:'more',p:'prev'},
  async query(call,cmd,o){
@@ -44,7 +44,7 @@ const adapter={
  }
  let cursor=null
  if(o.cursor){try{cursor=JSON.parse(o.cursor)}catch{usage('--cursor expects JSON')}}
- return call('harness-read',agent,s.id,cursor,!!o.final)
+ return call('harness-read',agent,s.id,cursor,!!o.final,...(o.latest?['latest']:[]))
  }
  if(o.search&&![s.title,s.workspace,projectNames.get(s.projectId)].some(v=>v?.toLowerCase().includes(o.search.toLowerCase())))continue
  items.push({...s,agent:p.id});count++
@@ -61,9 +61,13 @@ const adapter={
  return {sources,agent,page,more:items.length>page*limit,sessions:items.slice((page-1)*limit,page*limit)}
  },
  rows(name,data,o){
- if(!data.sessions)return data.messages?.map(value=>({value,label:value.role+'   '+(value.text||JSON.stringify(value))}))
+ if(!data.sessions){
+ const list=data.messages?.map(value=>({value,label:value.role+'   '+(value.text||JSON.stringify(value))}))
+ if(list && o.latest && data.cursor!=null)list.unshift({label:'↑ 加载更早消息',next:'read',opts:{cursor:JSON.stringify(data.cursor)}})
+ return list
+ }
  o.agent=data.agent;o.page=String(data.page)
- return data.sessions.map(s=>({label:s.agent.padEnd(9)+'  '+s.title+'   '+s.workspace,next:'read',opts:{id:s.id,agent:s.agent}}))
+ return data.sessions.map(s=>({label:s.agent.padEnd(9)+'  '+s.title+'   '+s.workspace,next:'read',opts:{id:s.id,agent:s.agent,latest:true,cursor:null}}))
  }
 }
 if(require.main===module)run(__dirname,adapter)

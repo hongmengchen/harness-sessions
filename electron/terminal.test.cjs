@@ -5,7 +5,7 @@ test('project filtered search, detail and pagination share history calls',async(
  const call=async(name,...args)=>{
   if(name==='harness-list')return {providers:[{status:'ready',id:'codex',sessions:[rec(1)],cursor:'next'}]}
   if(name==='harness-more'){assert.equal(args[1],'next');return {sessions:[rec(2)]}}
-  if(name==='harness-read'){assert.deepEqual(args,['codex','s2',null,true]);return {messages:[{text:'done'}]}}
+  if(name==='harness-read'){assert.deepEqual(args,['codex','s2',null,true,'latest']);return {messages:[{text:'done'}]}}
   throw Error(name)
  }
  const o={project:process.cwd(),agent:'codex',limit:1,search:'demo',page:2}

@@ -1,7 +1,7 @@
-import React, { memo, useEffect, useState } from 'react'
+import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Activity, ChevronDown, ChevronRight, FileCode2 } from 'lucide-react'
+import { Activity, ChevronUp, ChevronRight, FileCode2 } from 'lucide-react'
 
 import { api } from './api.js'
 const markdownPlugins = [remarkGfm]
@@ -67,6 +67,8 @@ function transcriptGroups(messages) {
 }
 
 export default memo(function Transcript({ provider, id, finalOnly }) {
+  const viewport=useRef(null)
+  const anchor=useRef(null)
   const [request, setRequest] = useState({ cursor: null })
   const [next, setNext] = useState(null)
   const [messages, setMessages] = useState([])
@@ -77,13 +79,22 @@ export default memo(function Transcript({ provider, id, finalOnly }) {
     let active = true
     api.read(provider, id, request.cursor, finalOnly).then(page => {
       if (!active) return
-      setMessages(previous => request.cursor === null ? page.messages : [...previous, ...page.messages])
+      const el=viewport.current
+      anchor.current=request.cursor===null ? 'bottom' : el.scrollHeight-el.scrollTop
+      setMessages(previous => request.cursor === null ? page.messages : [...page.messages, ...previous])
       setNext(page.cursor === request.cursor ? null : page.cursor)
     }).catch(failure => {
       if (active) setError(failure.message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
     }).finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [provider, id, request, finalOnly])
+
+  useLayoutEffect(()=>{
+    if(busy || anchor.current===null)return
+    const el=viewport.current
+    el.scrollTop=anchor.current==='bottom' ? el.scrollHeight : el.scrollHeight-anchor.current
+    anchor.current=null
+  },[messages,busy])
 
   function load(cursor) {
     setBusy(true)
@@ -92,17 +103,19 @@ export default memo(function Transcript({ provider, id, finalOnly }) {
   }
 
   const groups = transcriptGroups(messages)
-  return <div className="session-reader-scroll" tabIndex={0} aria-label="会话消息" aria-busy={busy}>
+  return <div ref={viewport} className="session-reader-scroll" tabIndex={0} aria-label="会话消息" aria-busy={busy}>
     <div className="transcript-flow">
-      {groups.map(({ role, blocks }, index) => role === 'activity'
-        ? <MessageActivity key={index} blocks={blocks}/>
-        : <article className={`session-message ${role}`} key={index} aria-label={role === 'user' ? '用户' : '助手'}>
-          {blocks.map((block, blockIndex) => <MessageMarkdown key={blockIndex} text={block.text}/>)}
-        </article>)}
+      {(busy || error || next!==null) && <div className="history-prepend">
       {error && <div className="session-reader-notice"><p className="error" role="alert">{error}</p><button className="secondary" onClick={() => load(request.cursor)}>重试</button></div>}
       {busy && <p className="session-reader-notice" role="status">正在读取会话内容…</p>}
-      {!busy && !error && next !== null && <div className="session-reader-notice"><button className="secondary" onClick={() => load(next)}>加载后续消息 <ChevronDown size={14}/></button></div>}
-      {!busy && !error && next === null && !groups.length && <p className="session-reader-notice">{finalOnly ? '这段会话暂无已确认的最终消息。' : '这段会话暂无可显示的内容。'}</p>}
+      {!busy && !error && next !== null && <div className="session-reader-notice"><button className="secondary" onClick={() => load(next)}><ChevronUp size={14}/> 加载更早消息</button></div>}
+      </div>}
+      {groups.map(({ role, blocks }, index) => role === 'activity'
+        ? <MessageActivity key={groups.length-index} blocks={blocks}/>
+        : <article className={`session-message ${role}`} key={groups.length-index} aria-label={role === 'user' ? '用户' : '助手'}>
+          {blocks.map((block, blockIndex) => <MessageMarkdown key={blockIndex} text={block.text}/>)}
+        </article>)}
+      {!busy && !error && !groups.length && <p className="session-reader-notice">{finalOnly ? '这段会话暂无已确认的最终消息。' : '这段会话暂无可显示的内容。'}</p>}
     </div>
   </div>
 })

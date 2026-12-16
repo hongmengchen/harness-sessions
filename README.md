@@ -37,17 +37,21 @@ TUI 用方向键选择、Enter 查看、Esc 返回、q 退出。普通命令不�
 
 ## 使用
 
-在左栏选择 **按项目** 或 **最近更新**。按项目时每组默认展示五条，可展开更多。最近更新把当前范围内已加载的各 Agent 会话按时间倒序显示，标题下方是所属项目。两种视图共用搜索、Agent 和项目筛选，右侧保留正在阅读的内容。右侧时间按分钟、小时或天显示，悬停查看具体日期。更早的历史可在列表底部继续加载。
+切换 Agent 时清除上一个来源的搜索与项目范围。单个 Agent 只列出它自己的项目，包括索引里暂无记录的项目。相同路径可以在三个来源中有不同归属。项目视图使用本机可读取的原生顺序，缺失的排序信息按来源列表或最近更新补齐。客户端未公开的分组、云端数据和其他设备上的状态可能不同。
+
+在左栏选择 **按项目** 或 **最近更新**。按项目时每组默认展示五条，可展开更多。最近更新把当前范围内已加载的各 Agent 会话按时间倒序显示，标题下方是所属项目。两种视图共用搜索、Agent 和项目筛选，右侧保留正在阅读的内容。右侧时间按分钟、小时或天显示，悬停查看具体日期。归档会话通过列表顶部的归档按钮单独查看。
 
 视图偏好与阅读模式分别保存在 `~/.config/hmck/harness-sessions/settings.json`，独立版与 Desk 插件共用。Windows 独立版关闭窗口后驻留托盘，单击恢复。右键可切换视图、从「继续阅读」打开最近五条未归档会话，或彻底退出。菜单使用最近一次加载的目录，不会在托盘中预读消息。共享屏幕时请留意子菜单中的会话标题。
 
-支持分页浏览、切换最终消息与完整记录、查看工具调用、文件变更和 Git 工作树。程序只读取本地历史，不会向 Agent 发送提示词。打开插件时默认浏览全部项目。若 Desk 选有项目，搜索框下方可切换当前项目与全部项目。页脚只统计当前筛选范围内已载入的记录，项目默认展开前 5 条，可继续展开。
+打开会话时先显示最新一页，页内从旧到新排列并定位到底部。点击顶部的 **加载更早消息** 向前翻页，保留当前阅读位置。切换最终消息与完整记录会重新定位到最新内容。Codex 最终消息先取 5 轮，完整记录先取 40 项，逐项接口不可用时取 3 轮。Claude 和 Antigravity 默认取最近 20 条最终消息或 40 条完整记录，每页按 4 MiB 预算在行边界停止，单行上限 16 MiB。过程记录过多时，一页可能没有最终消息，可以继续向前加载。
+
+支持查看工具调用、文件变更和 Git 工作树。浏览时仅读取本地历史，不会向 Agent 发送提示词。打开插件时默认浏览全部项目。若 Desk 选有项目，搜索框下方可切换当前项目与全部项目。页脚只统计当前筛选范围内已载入的记录，项目默认展开前 5 条，可继续展开。
 
 | 来源 | 列表与阅读 |
 | --- | --- |
-| Codex | 只读查询 `$CODEX_HOME/state_5.sqlite` 中未归档的主会话元数据，结合桌面项目分配和 Git 工作树指针归组。数据库缺失或结构不兼容时回退到官方 [App Server](https://developers.openai.com/codex/app-server/)。正文、归档和详情仍经本机 Codex CLI 读取。 |
-| Claude Code | 使用 Claude Agent SDK 分页读取。 |
-| Antigravity | 读取 `~/.gemini/{antigravity,antigravity-cli,antigravity-insiders}` 下的 `conversation_summaries.db` 和 `brain/<id>/.system_generated/logs/transcript_full.jsonl`，兼容 `transcript.jsonl`。记录按需分段读取，只有索引的记录标注“摘要”。仅 CLI 来源可使用 `agy --resume`，桌面会话不自动转交 CLI。 |
+| Codex | 只读查询 `$CODEX_HOME/state_5.sqlite` 中未归档的主会话元数据，默认目录为 `~/.codex`。结合 `.codex-global-state.json` 中当前用户的项目映射、置顶、项目内排序和侧栏偏好，识别自定义分区及 Git 工作树。数据库缺失或结构不兼容时回退到官方 [App Server](https://developers.openai.com/codex/app-server/)。正文、归档和详情仍经本机 Codex CLI 读取。 |
+| Claude Code | 使用 Claude Agent SDK 列出本地会话元数据，按返回的工作目录分别归组，不继承 Codex 父目录。按需反向读取 `$CLAUDE_CONFIG_DIR/projects`（默认 `~/.claude/projects`）下的对应日志。 |
+| Antigravity | 从 `~/.gemini/config/projects` 读取原生项目 ID 和全部根目录，参考本机 Antigravity 的 `app_storage.json` 置顶与排序设置。桌面索引外的 CLI 和额外日志单列为“其他本地记录”。读取 `~/.gemini/{antigravity,antigravity-cli,antigravity-insiders}` 下的 `conversation_summaries.db` 和 `brain/<id>/.system_generated/logs/transcript_full.jsonl`，兼容 `transcript.jsonl`。记录按需分段读取，只有索引的记录标注“摘要”。仅 CLI 来源可使用 `agy --resume`，桌面会话不自动转交 CLI。 |
 
 Codex 和 Antigravity 的内部索引可能随客户端版本变化。Codex 实时状态取决于本机 App Server 可见范围，独立进程可能看不到桌面端正在运行的轮次。下面的可选 Hook 可补充状态。云端记录、仅有加密文件的记录和子代理内部线程不保证可见。
 
@@ -56,23 +60,17 @@ node cli.cjs list --agent antigravity --json
 node cli.cjs read --agent antigravity --id "会话ID" --final --json
 ```
 
-TUI 按 `g` 选择 Antigravity。项目筛选保留原始工作树路径，以便在原位置继续会话。
+TUI 按 `g` 选择 Antigravity，回车从最新一页打开。CLI 使用 `read --latest` 读取最新一页，继续使用该选项并传入 `--cursor` 可读取更早内容。省略 `--latest` 时保留原有从头读取的脚本行为。项目筛选保留原始工作树路径，以便在原位置继续会话。
 
 ### 可选的 Codex 状态 Hook
 
-默认不安装。列表及项目识别无需 Hook。按 [Codex Hooks 文档](https://developers.openai.com/codex/hooks/) 将 `electron/codex-hook.cjs` 复制到一个长期保留的本地目录，在已有的 `$CODEX_HOME/hooks.json` 的 `hooks` 对象中合并以下事件。把示例中的脚本路径换成实际绝对路径，保留其他已有配置。使用支持对应事件的 Codex 版本，在 Codex 中审核并启用。移除这些条目即可停用。
+默认不安装，浏览会话和识别项目无需 Hook。桌面独立版和 HD 插件均可在左栏选择 **Codex → 安装状态 Hook**。需要本机 Node.js。先核对确认框里的配置位置和命令，安装后用 Codex 的「钩子」页面或 CLI `/hooks` 审核各项，再打开新会话。已写入配置不代表已受信任。移除时在同一位置点 **移除状态 Hook**。如果以前手工配置过同类脚本，先核对旧条目，避免重复触发。
 
-```json
-{
-  "hooks": {
-    "UserPromptSubmit": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}],
-    "Stop": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}],
-    "Interrupt": [{"hooks":[{"type":"command","command":"node C:/Tools/harness-sessions/codex-hook.cjs"}]}]
-  }
-}
-```
+- 按 [Codex Hooks](https://developers.openai.com/codex/hooks/) 合并 `$CODEX_HOME/hooks.json`（默认为 `~/.codex/hooks.json`）。已有文件在同一目录备份为 `hooks.json.hmck-*.bak`。脚本放在 `~/.config/hmck/harness-sessions/hooks/`，移除只注销本工具的条目。不会改动 `config.toml` 或替用户信任 Hook。
+- 参考 [Orca 的事件定义](https://github.com/stablyai/orca/blob/3036a454f60e16560d92ad4f272aac81b6c072ce/src/main/codex/hooks/definitions/codex-hook-definition.ts) 和 [轮次处理](https://github.com/stablyai/orca/blob/3036a454f60e16560d92ad4f272aac81b6c072ce/src/shared/agent-hook-listener/providers/codex/codex-events.ts)。用 `UserPromptSubmit`、`PermissionRequest`、`PreToolUse`（仅 `request_user_input`）、`PostToolUse`（异步）、`Stop`、`Interrupt` 更新状态。忽略带子代理标识的事件和已识别的旧轮次回调。无本地 HTTP 服务，不依赖 Orca。
+- 只在 `%LOCALAPPDATA%/hmck/harness-sessions/codex-events` 按会话 UUID 保存状态、提问标记、时间和轮次 UUID。不保存命令、正文、目录或审批内容，不参与审批决策。信号 15 分钟后过期；客户端漏发、并发工具或超长任务可能导致显示滞后。处理中或等待中的近期信号将阻止会话变更，信号缺失不会替代官方状态核对。
 
-脚本只在 `%LOCALAPPDATA%/hmck/harness-sessions/codex-events` 中按会话 UUID 覆盖保存最近的状态、时间和可用的轮次 UUID。它不保存提示词、回复或路径，不联网。15 分钟以上的信号不再作为实时状态使用，文件可自行删除。没有收到结束事件时可能短暂显示“处理中”。
+### 安装和更新
 
 Agent 图标仅标识数据来源。Codex 使用 OpenAI.Codex 官方 Windows 包的 Square44x44Logo，另两个来自 [Claude](https://claude.com/icon.png) 和 [Google Antigravity](https://antigravity.google/assets/image/antigravity-logo.png)。品牌及图标归各自权利人所有，项目 MIT 许可不涵盖这些标识。
 
@@ -89,6 +87,18 @@ Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`�
 ## 构建依赖
 
 使用 Node.js 24 和 npm，保留仓库的 .npmrc。项目显式声明所需的 peer 依赖，跳过未使用的 Squirrel.Windows 打包链。lockfile 固定 NSIS 使用的 ASAR、glob、tar 和 minimatch 修复版本。升级 electron-builder 时复核 overrides 和应用所需的 peer 依赖，运行 `npm audit` 和 Windows 工作流。该工作流会校验 latest.yml 中的版本、安装包名称与 SHA512 以及增量更新文件。
+
+## 归档、恢复和删除
+
+桌面独立版和 Harness Desk 插件共用这套操作。选择会话并点击 **归档**，核对来源、标题、工作目录和完整会话 ID。点击左栏刷新旁的 **已归档** 可查看记录并选择 **恢复**。归档保留历史，不能替代备份。
+
+仅已归档的 Codex 和 Claude Code 会话可以 **永久删除**。两次系统确认均默认取消。永久删除不可撤销，会影响关联子会话。操作前请先在原应用结束相关任务，独立进程无法可靠获知其他客户端的所有活动。核对不通过、接口不兼容或结果不明确时请刷新并在原应用检查，程序不会自动重试或自行清理文件。
+
+- [Codex App Server](https://developers.openai.com/codex/app-server/) 使用 `thread/archive`、`thread/unarchive` 和 `thread/delete`。归档可能同时归档子会话，恢复主会话不保证恢复全部子会话。
+- [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 使用项目目录和完整 ID 调用 `archiveSession`、`unarchiveSession` 和 `deleteSession`。永久删除需要本机 Claude CLI 核对运行状态。
+- [Antigravity](https://antigravity.google/docs/cli/conversations/) 的清理命令可能连同子会话和压缩备份一起删除，未找到对应恢复接口。工具只提供指引，CLI 记录可使用 `agy conversations clean --dry-run <完整 ID>` 预览范围。请在原应用核对后处理。
+
+不提供批量删除、CLI 无交互删除或自动清理 Git 分支及工作树。
 
 ## 相关项目
 
