@@ -3,7 +3,7 @@ const path = require('node:path')
 const { homedir } = require('node:os')
 const { createHash, randomUUID } = require('node:crypto')
 const { findHarness } = require('./harness-cli.cjs')
-const { events } = require('./codex-hook.cjs')
+const { events: codexEvents } = require('./codex-hook.cjs')
 
 const label = 'Harness Sessions · Codex 状态'
 const own = h => h?.type === 'command' && h.statusMessage === label &&
@@ -12,7 +12,7 @@ const own = h => h?.type === 'command' && h.statusMessage === label &&
 async function contents(file) {
   try {
     const info = await fs.lstat(file)
-    if (!info.isFile() || info.size > 4 * 1024 * 1024) throw Error('请检查 hooks.json 的文件类型和大小。')
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) throw Error('请检查配置文件的类型和大小。')
     return await fs.readFile(file, 'utf8')
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
@@ -20,9 +20,14 @@ async function contents(file) {
   }
 }
 
-function command(node, script) {
+function command(node, script, claude=false) {
   if (!node || !path.isAbsolute(node) || (process.platform === 'win32' && !/\.exe$/i.test(node))) {
     throw Error('未找到 Node.js 可执行文件。请安装 Node.js 后重试。')
+  }
+  if (claude && process.platform==='win32') {
+    const quote=p=>"'"+p.replaceAll("'","''")+"'"
+    if (/[\r\n\0]/.test(node+script))throw Error('路径不受支持。')
+    return '& '+quote(node)+' '+quote(script)+' --hmck-claude-status'
   }
   const quote = value => {
     if (/[\r\n\0]/.test(value)) throw Error('路径不受支持。')
@@ -32,23 +37,33 @@ function command(node, script) {
   if (process.platform === 'win32' && /^[A-Za-z]:[\\/\w.~-]+$/.test(node) && !/["%$`!]/.test(script)) {
     return node.replaceAll('\\','/') + ' "' + script.replaceAll('\\','/') + '" --hmck-session-status'
   }
+  if (claude) return quote(node)+' '+quote(script)+' --hmck-claude-status'
   const prefix = process.platform === 'win32' ? '& ' : ''
   return prefix + quote(node) + ' ' + quote(script) + ' --hmck-session-status'
 }
 
-async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness) {
+async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness, agent='codex') {
+  const claude=agent==='claude'
+  const title=claude?'Claude Code':'Codex'
+  const label=claude?'Harness Sessions · Claude Code 状态':'Harness Sessions · Codex 状态'
+  const own=h=>h?.type==='command'&&h.statusMessage===label&&typeof h.command==='string'&&
+    h.command.endsWith(claude?' --hmck-claude-status':' --hmck-session-status')
+  const matchers=claude?require('./claude-hook.cjs').events:null
+  const events=claude?Object.keys(matchers):codexEvents
+  const filename=claude?'settings.json':'hooks.json'
+  if(claude && action==='ensure')throw Error('Claude Code 需手动配置。')
   const auto = action === 'ensure'
-  if (!['ensure','status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或 Codex 目录。')
-  const file = path.join(home, 'hooks.json')
+  if (!['ensure','status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或配置目录。')
+  const file = path.join(home, filename)
   const marker = path.join(dir, 'hooks', createHash('sha256').update(path.resolve(home)).digest('hex')+'.json')
-  const previous = JSON.parse(await contents(marker) || '{}')
+  const previous = claude ? {} : JSON.parse(await contents(marker) || '{}')
   if (auto && (previous.removed || !await fs.stat(home).catch(()=>null) || !(await detect('codex')).file)) return {present:false}
   const original = await contents(file)
   let config
   try { config = original === null ? {} : JSON.parse(original.replace(/^\uFEFF/, '')) }
-  catch { throw Error('无法解析 hooks.json，未修改。') }
+  catch { throw Error('无法解析 '+filename+'，未修改。') }
   const object = v => v && typeof v === 'object' && !Array.isArray(v)
-  if (!object(config) || ('hooks' in config && !object(config.hooks))) throw Error('hooks.json 格式异常，未修改。')
+  if (!object(config) || ('hooks' in config && !object(config.hooks))) throw Error(filename+' 格式异常，未修改。')
   const hooks = config.hooks ||= {}
   const installed = []
   for (const name of events) {
@@ -68,20 +83,21 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   if (action === 'status' || (action === 'remove' && !present)) return {present}
   if (auto && previous.registered && installed.length !== events.length) return {present}
   const install = auto || action === 'install'
-  const source = await fs.readFile(path.join(__dirname,'codex-hook.cjs'), 'utf8')
+  const source = await fs.readFile(path.join(__dirname,agent+'-hook.cjs'), 'utf8')
   const digest = createHash('sha256').update(source).digest('hex').slice(0,16)
-  const script = path.join(dir,'hooks','codex-hook-' + digest + '.cjs')
-  const cmd = install ? command((await detect('node')).file, script) : ''
+  const script = path.join(dir,'hooks',agent+'-hook-' + digest + '.cjs')
+  const cmd = install ? command((await detect('node')).file, script, claude) : ''
   if (install) {
     for (const name of events) {
       const groups = hooks[name] ||= []
-      if (groups.some(g => g.hooks.some(h => /harness-sessions[\\/]codex-hook\.cjs/i.test(h.command)))) {
+      if (!claude && groups.some(g => g.hooks.some(h => /harness-sessions[\\/]codex-hook\.cjs/i.test(h.command)))) {
         throw Error('检测到手动配置的会话 Hook，请先核对并移除旧条目，避免重复执行。')
       }
       // Avoid starting another process before every tool invocation.
-      const match = name === 'PreToolUse' ? {matcher:'^request_user_input$'} : {}
+      const match = claude ? (matchers[name]?{matcher:matchers[name]}:{}) : name === 'PreToolUse' ? {matcher:'^request_user_input$'} : {}
       groups.push({...match,hooks:[{type:'command',command:cmd,statusMessage:label,timeout:3,
-        ...(name === 'PostToolUse' && {async:true})}]})
+        ...(claude && process.platform==='win32' && {shell:'powershell'}),
+        ...(!claude && name === 'PostToolUse' && {async:true})}]})
     }
   }
   const remember = async () => {
@@ -99,9 +115,9 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
     if (!previous.registered && installed.length !== events.length) return {present}
   }
   const result = auto ? {response:1} : await native('confirm', {
-    type:'question', title:'Harness Sessions', message: install ? '安装 Codex 状态 Hook？' : '移除会话工具的 Codex Hook？',
+    type:'question', title:'Harness Sessions', message: install ? '安装 '+title+' 状态 Hook？' : '移除会话工具的 '+title+' Hook？',
     detail:[file, install ? cmd : '', events.join(' · '), install ?
-      '在本机记录会话状态、时间和轮次标识，不保存正文，不参与审批。需在 Codex 中审核后才会生效。' :
+      '在本机记录会话状态、时间和轮次标识，不保存正文，不参与审批。请在 '+title+' 中核对启用状态。' :
       '保留其他工具的 Hook 和原有会话。', '修改前备份已有配置，不更改信任设置。'].filter(Boolean).join('\n\n'),
     buttons:['取消', install ? '安装' : '移除'], defaultId:0, cancelId:0, noLink:true
   })
@@ -116,10 +132,10 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   try {
     await fs.writeFile(tmp,JSON.stringify(config,null,2)+'\n',{flag:'wx',mode:0o600})
     if (original !== null) await fs.writeFile(file+'.hmck-'+randomUUID()+'.bak',original,{flag:'wx',mode:0o600})
-    if (await contents(file) !== original) throw Error('确认期间 hooks.json 已被修改，请重新核对。')
+    if (await contents(file) !== original) throw Error('确认期间 '+filename+' 已被修改，请重新核对。')
     await fs.rename(tmp,file)
   } finally { await fs.unlink(tmp).catch(()=>{}) }
-  await remember()
+  if(!claude)await remember()
   return {present:install,changed:true}
 }
 
@@ -130,8 +146,8 @@ function describeHooks(rows,file) {
   const active = new Set(ours.filter(h=>h.enabled && ['trusted','managed'].includes(h.trustStatus)).map(h=>h.eventName))
   if (!ours.length) return '已注册，Codex 尚未识别，请重新加载钩子'
   if (ours.some(h=>h.trustStatus==='modified')) return '定义已更新，请在 Codex 重新审核'
-  if (active.size===events.length) return '实时状态已启用'
-  if (active.size) return '已启用 '+active.size+'/'+events.length+' · 在 Codex 中审核其余项'
+  if (active.size===codexEvents.length) return '实时状态已启用'
+  if (active.size) return '已启用 '+active.size+'/'+codexEvents.length+' · 在 Codex 中审核其余项'
   return ours.every(h=>!h.enabled)?'已在 Codex 禁用':'待在 Codex 的「钩子」或 /hooks 中审核启用'
 }
 

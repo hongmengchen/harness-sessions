@@ -62,4 +62,32 @@ async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join
   return { projects, threads, sections, indexed: true, cursor: { active: false, archived: null } }
 }
 
-module.exports = { readIndex }
+// Codex Stop does not distinguish a failed turn. Query only terminal status
+// metadata, never error_json, item_json or chat bodies. Older builds use hooks.
+function turnSignals(since,home=process.env.CODEX_HOME || path.join(homedir(),'.codex')){
+  if(!Number.isSafeInteger(since))return []
+  const now=Date.now()
+  let history,state
+  try{
+    const {DatabaseSync}=require('node:sqlite')
+    history=new DatabaseSync(path.join(home,'thread_history_1.sqlite'),{readOnly:true})
+    history.exec('PRAGMA query_only=ON')
+    const rows=history.prepare(`SELECT t.thread_id id,t.turn_id turnId,t.completed_at*1000 at,t.status
+      FROM thread_turns t WHERE t.completed_at>=? AND t.completed_at<=?
+      AND t.status IN ('failed','completed','interrupted')
+      AND NOT EXISTS (SELECT 1 FROM thread_turns n WHERE n.thread_id=t.thread_id
+        AND n.rollout_ordinal>t.rollout_ordinal)
+      ORDER BY t.completed_at DESC LIMIT 60`).all(Math.ceil(Math.max(since,now-900000)/1000),Math.floor(now/1000))
+    if(!rows.length)return []
+    state=new DatabaseSync(path.join(home,'state_5.sqlite'),{readOnly:true})
+    state.exec('PRAGMA query_only=ON')
+    const visible=state.prepare(`SELECT 1 FROM threads WHERE id=? AND archived=0 AND attached_thread_parent_id IS NULL
+      AND source IN ('cli','vscode','exec','appServer','app_server','unknown')`)
+    return rows.filter(r=>visible.get(r.id)).map(({id,turnId,at,status})=>({
+      id,turnId,at,live:{failed:'failed',completed:'done',interrupted:'stopped'}[status]
+    }))
+  }catch{return []}
+  finally{history?.close();state?.close()}
+}
+
+module.exports = { readIndex,turnSignals }

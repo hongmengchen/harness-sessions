@@ -40,6 +40,14 @@ exports.start = async ({ handle, dir, emit }) => {
       return result
     })
 
+    handle('claude-hooks',async (native,action)=>{
+      const home=process.env.CLAUDE_CONFIG_DIR || path.join(require('node:os').homedir(),'.claude')
+      const result=await require('./codex-hook-settings.cjs').manageHooks(native,dir,action,home,undefined,'claude')
+      if(result.changed)emit('claude-hooks',result)
+      return result
+    })
+    handle('session.signals',(_,since)=>require('./codex-index.cjs').turnSignals(since))
+
     // Reuse the existing catalog refresh. Only titles and identifiers reach the tray.
     const previews = new Map()
     function updatePreview(id, sessions) {

@@ -54,7 +54,10 @@ function CopyRef({ value, label = value }) {
   </span>
 }
 
-function CodexHooks() {
+function AgentHooks({agent}) {
+  const claude=agent==='claude'
+  const method=agent+'-hooks'
+  const hint=claude?'请在 Claude Code 的 /hooks 核对，重新打开会话后生效。':'请在 Codex 的「钩子」或 /hooks 中审核。'
   const [present,setPresent] = useState(null)
   const [pending,setPending] = useState(false)
   const [note,setNote] = useState('')
@@ -64,15 +67,15 @@ function CodexHooks() {
       if(loading || closed)return
       loading=true
       try {
-        const r=await window.desk.invoke('codex-hooks','status')
-        if(!closed){setPresent(!!r?.present);setNote(r?.note || '')}
-      } catch {setNote('无法读取 hooks.json，请检查配置。')}
+        const r=await window.desk.invoke(method,'status')
+        if(!closed){setPresent(!!r?.present);setNote(r?.note || (r?.present?hint:'仅记录状态，不保存正文或自动审批。'))}
+      } catch {if(!closed)setNote('无法读取 Hook 配置，请检查文件或更新会话插件。')}
       finally {loading=false}
     }
     refresh()
-    const off=window.desk.on('codex-hooks', r=>{
+    const off=window.desk.on(method, r=>{
       setPresent(r.present)
-      setNote(r.present ? '请在 Codex 的「钩子」或 /hooks 中审核。' : '已移除配置。请重新打开 Codex 会话。')
+      setNote(r.present ? hint : '已移除配置，请重新打开会话。')
     })
     window.addEventListener('focus',refresh)
     return ()=>{closed=true;off?.();window.removeEventListener('focus',refresh)}
@@ -80,7 +83,7 @@ function CodexHooks() {
   async function toggle() {
     setPending(true)
     try {
-      const result = await window.desk.invoke('codex-hooks',present ? 'remove' : 'install')
+      const result = await window.desk.invoke(method,present ? 'remove' : 'install')
       setPresent(result.present)
     } catch (error) { setNote(ipcMessage(error)) }
     finally { setPending(false) }
@@ -342,7 +345,11 @@ export function HarnessHistory() {
   const lastListed = useRef(0)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
-  useEffect(()=>window.desk?.on('project',({project,agent,id,initial,fromTray})=>{
+  const pendingJump = useRef(null)
+  useEffect(()=>window.desk?.on('project',({project,agent,id,initial,fromTray,fromPet})=>{
+    pendingJump.current=null
+    invalidatePageRequest()
+    setError('')
     setArchived(false)
     setNotice('')
     if (!fromTray) setScope(project || '')
@@ -351,7 +358,13 @@ export function HarnessHistory() {
     setSearch('')
     setProvider(agent || '')
     setSelectedKey(id ? agent + ':' + id : '')
-    if(fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
+    if(fromPet && id && agent) {
+      // Re-open even the currently selected session at its newest turn.
+      pendingJump.current={agent,id}
+      setOpened({})
+      return refresh()
+    }
+    if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
     if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
   }),[])
   const [selectedKey, setSelectedKey] = useState('')
@@ -368,7 +381,27 @@ export function HarnessHistory() {
 
   useEffect(() => {
     let active = true
-    api.list(archived).then(result => { if (active) { lastListed.current = Date.now(); setCatalog(result); setLatestCodex(null) } }).catch(failure => {
+    api.list(archived).then(async result => {
+      if(!active)return
+      lastListed.current=Date.now()
+      setCatalog(result)
+      setLatestCodex(null)
+      const target=pendingJump.current
+      if(!target || archived)return
+      const {agent,id}=target
+      const page=result.providers.find(p=>p.id===agent)
+      if(!page?.sessions.some(s=>s.id===id)) {
+        try {
+          const session=await window.desk.invoke('locate',agent,id)
+          if(!active||target!==pendingJump.current)return
+          if(!session || session.id!==id || !page)throw Error('找不到对应的本地会话')
+          setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))
+        }catch(e){
+          if(active && target===pendingJump.current)setError(ipcMessage(e))
+        }
+      }
+      if(target===pendingJump.current)pendingJump.current=null
+    }).catch(failure => {
       if (active) setError(ipcMessage(failure))
     }).finally(() => { if (active) setBusy(false) })
     return () => { active = false }
@@ -481,6 +514,7 @@ export function HarnessHistory() {
   }), [])
 
   function toggleArchive() {
+    pendingJump.current=null
     setArchived(!archived)
     if (provider === 'antigravity') setProvider('')
     setSearch('')
@@ -492,6 +526,7 @@ export function HarnessHistory() {
   }
 
   function chooseProvider(id) {
+    pendingJump.current=null
     if (id === provider && !scoped && !search) return
     if (!busy && Date.now() - lastListed.current > 12000) refresh()
     else invalidatePageRequest()
@@ -518,6 +553,7 @@ export function HarnessHistory() {
   }
 
   function selectSession(key) {
+    pendingJump.current=null
     setSelectedKey(key)
     setNotice('')
     const group = groups.find(entry => entry.sessions.some(session => session.key === key))
@@ -579,7 +615,7 @@ export function HarnessHistory() {
         </div>
         </TimeContext.Provider>
         {catalog.providers.length > 0 && <div className="session-list-footer" title={matchingProviders.map(entry => [entry.name, entry.version, entry.message].filter(Boolean).join(' ')).join('\n')}>
-          {provider === 'codex' && !archived && <CodexHooks/>}
+          {['claude','codex'].includes(provider) && !archived && <AgentHooks key={provider} agent={provider}/>}
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
