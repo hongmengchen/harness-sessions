@@ -3,8 +3,10 @@ const { listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCo
 const { createProjectIndex, readDesktopProjects, directoryKey } = require('./harness-projects.cjs')
 const { collectSessions } = require('./harness-pagination.cjs')
 
+const { createAntigravity } = require('./antigravity.cjs')
+const { readIndex } = require('./codex-index.cjs')
 const pageSize = 40
-const names = { codex: 'Codex', claude: 'Claude Code' }
+const names = { codex: 'Codex', claude: 'Claude Code', antigravity: 'Antigravity' }
 const claudeFinalReasons = ['end_turn', 'stop_sequence', 'max_tokens', 'refusal']
 
 function title(name, preview) {
@@ -18,6 +20,8 @@ function codexSession(thread) {
     id: thread.id,
     title: title(thread.name, thread.preview),
     workspace: thread.cwd || '',
+    ...(thread.hook && { hook: thread.hook }),
+    ...(thread.mainRoot && { mainRoot: thread.mainRoot }),
     nativeProject: thread.projectId || null,
     recordedBranch: thread.gitInfo?.branch || undefined,
     updatedAt: thread.updatedAt * 1000,
@@ -173,13 +177,23 @@ function validCodexCursor(cursor) {
 function createHarnessHistory({ detect = findHarness, listCodex = listCodexHistory,
   moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
   readTurns = readCodexTurns, codexState = readCodexState, claudeAgents = listClaudeAgents,
-  desktopProjects = readDesktopProjects, git, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
+  desktopProjects = readDesktopProjects, git, antigravity = createAntigravity(),
+  codexIndex = listCodex === listCodexHistory ? readIndex : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
   const catalogs = new Map()
   const worktrees = new Map()
   let nativeProjects = []
   let index = createProjectIndex()
   let refresh
   let polling
+  const versions = new Map()
+  const inspections = new Map()
+  async function detectCached(id) {
+    const cached = versions.get(id)
+    if (cached && cached.expires > Date.now()) return cached.cli
+    const cli = await detect(id)
+    if (cli.version) versions.set(id, { cli, expires: Date.now() + 60000 })
+    return cli
+  }
 
   function remember(provider, sessions) {
     const known = catalogs.get(provider).sessions
@@ -192,14 +206,21 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
   function list() {
     if (refresh) return refresh
     const loads = Object.entries(names).map(async ([id, name]) => {
-      const cli = await detect(id)
-      if (!cli.version) return { id, name, status: 'unavailable', message: cli.error, sessions: [] }
+      let cli = {}
       try {
-        const codex = id === 'codex' ? await listCodex(cli.file) : null
+        if (id === 'antigravity') {
+          const data = await antigravity.list()
+          if (!data.available) return { id, name, status: 'unavailable', message: '未找到本地会话索引或记录。', sessions: [] }
+          catalogs.set(id, { cli, sessions: new Map(), complete: true })
+          return { id, name, status: 'ready', sessions: data.sessions, cursor: null }
+        }
+        cli = await detectCached(id)
+        if (!cli.version) return { id, name, status: 'unavailable', message: cli.error, sessions: [] }
+        const codex = id === 'codex' ? await codexIndex?.().catch(() => null) || await listCodex(cli.file) : null
         const page = codex ? { sessions: codex.threads.map(codexSession), cursor: codex.cursor }
           : await listClaudePage(await loadClaude(), 0).then(result => ({ ...result, sessions: result.sessions.map(claudeSession) }))
-        catalogs.set(id, { cli, sessions: catalogs.get(id)?.sessions || new Map() })
-        return { id, name, status: 'ready', version: cli.version, ...page, projects: codex?.projects }
+        catalogs.set(id, { cli, sessions: catalogs.get(id)?.sessions || new Map(), indexed: codex?.indexed })
+        return { id, name, status: 'ready', version: cli.version, indexed: codex?.indexed, ...page, projects: codex?.projects }
       } catch {
         return { id, name, status: 'error', version: cli.version, message: '无法读取会话。请刷新重试。', sessions: [] }
       }
@@ -223,9 +244,13 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     const catalog = catalogs.get('codex')
     if (!catalog) return null
     if (polling) return polling
-    polling = Promise.all([recentCodex(catalog.cli.file), desktopProjects()]).then(([page, desktop]) => {
+    const load = catalog.indexed ? codexIndex() : recentCodex(catalog.cli.file)
+    polling = Promise.all([load, desktopProjects()]).then(([page, desktop]) => {
+      if (catalog !== catalogs.get('codex')) return null
+      if (page.projects) nativeProjects = page.projects
       index = createProjectIndex(nativeProjects, desktop)
-      return { projects: index.projects, sessions: remember('codex', page.sessions.map(codexSession)) }
+      return { projects: index.projects, indexed: page.indexed,
+        sessions: remember('codex', (page.threads || page.sessions).map(codexSession)) }
     }).finally(() => { polling = null })
     return polling
   }
@@ -237,6 +262,12 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
       ? !validCodexCursor(cursor) : !Number.isSafeInteger(cursor) || cursor < 0))) {
       throw new Error('无法识别会话查询。')
     }
+    if (catalog.complete) {
+      const query = search.trim().toLowerCase()
+      const results = [...catalog.sessions.values()].filter(s => [s.title, s.workspace].some(t => t.toLowerCase().includes(query)))
+      return { sessions: remember(provider, results), cursor: null }
+    }
+    if (catalog.indexed && cursor === null) cursor = { active: false, archived: null }
     const query = search.trim().toLocaleLowerCase()
     const normalize = provider === 'codex' ? codexSession : claudeSession
     const projectNames = new Map(index.projects.map(project => [project.id, project.name]))
@@ -264,6 +295,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     if (cursor !== null && !numeric && !(provider === 'codex' && typeof cursor === 'string' && cursor.length <= 4096)) {
       throw new Error('无法识别会话页码。')
     }
+    if (provider === 'antigravity') return antigravity.read(id, cursor, finalOnly)
     if (provider === 'codex') {
       if (finalOnly) {
         const page = await readTurns(catalog.cli.file, id, cursor, 10)
@@ -305,7 +337,14 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     let revision = null
     let turn = null
     if (provider === 'codex') {
-      const observed = await codexState(catalog.cli.file, id).catch(() => null)
+      const stamp = [session.updatedAt, session.hook?.at].join(':')
+      let cached = inspections.get(id)
+      if (!catalog.indexed || !cached || cached.stamp !== stamp || cached.expires < Date.now()) {
+        cached = { stamp, expires: Date.now() + 30000, value: codexState(catalog.cli.file, id).catch(() => null) }
+        if (inspections.size >= 32) inspections.delete(inspections.keys().next().value)
+        inspections.set(id, cached)
+      }
+      const observed = await cached.value
       if (observed) {
         directory = observed.cwd || directory
         recordedBranch = observed.recordedBranch || recordedBranch
@@ -315,6 +354,11 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
         turn = observed.turn
         revision = observed.revision
       }
+      if (session.hook && Date.now() - session.hook.at < 900000 && !['waiting','working','failed'].includes(activity.live)) {
+        activity.live = session.hook.live
+      }
+    } else if (provider === 'antigravity') {
+      revision = await antigravity.revision(id)
     } else {
       const [agents, info] = await Promise.all([
         claudeAgents(catalog.cli.file).catch(() => []),

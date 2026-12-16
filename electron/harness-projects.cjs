@@ -59,7 +59,7 @@ function createProjectIndex(native = [], desktop = {}) {
       const assigned = aliases.get(desktop.assignments?.[session.id]?.projectId)
       if (assigned) return assigned
     }
-    const directory = directoryKey(session.workspace)
+    const directory = directoryKey(session.mainRoot || session.workspace)
     const matching = roots.find(({ root }) => directory === root || directory.startsWith(root === '/' ? '/' : root + '/'))
     return matching?.id || null
   }

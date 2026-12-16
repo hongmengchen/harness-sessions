@@ -3,17 +3,20 @@ const {run,usage,projectKey}=require('./runtime/terminal.cjs')
 const {spawn}=require('node:child_process')
 const adapter={
  home:'list',commands:['list','read','inspect','resume'],
- help:'list [--search TEXT] [--page N] [--limit N] | read [--final] [--cursor JSON] | inspect | resume  [--agent codex|claude] [--id ID]',
- hints:'Enter 阅读   / 搜索   c Codex   d Claude Code   a 全部   n 下一页   p 上一页',
- keys:{c:'codex',d:'claude',a:'all',n:'more',p:'prev'},
+ help:'list [--search TEXT] [--page N] [--limit N] | read [--final] [--cursor JSON] | inspect | resume  [--agent codex|claude|antigravity] [--id ID]',
+ hints:'Enter 阅读   / 搜索   c Codex   d Claude Code   g Antigravity   a 全部   n 下一页   p 上一页',
+ keys:{c:'codex',d:'claude',g:'antigravity',a:'all',n:'more',p:'prev'},
  async query(call,cmd,o){
- const agent=['codex','claude','all'].includes(cmd)?cmd:o.agent||'all'
- if(!['codex','claude','all'].includes(agent))usage('agent: codex | claude')
+ const agent=['codex','claude','antigravity','all'].includes(cmd)?cmd:o.agent||'all'
+ if(!['codex','claude','antigravity','all'].includes(agent))usage('agent: codex | claude | antigravity')
  const page=Math.max(1,Number(o.page||1)+(cmd==='more'?1:cmd==='prev'?-1:0)),limit=Number(o.limit||40)
  if(!Number.isSafeInteger(page)||!Number.isSafeInteger(limit)||limit<1||limit>200||page>10000)usage('invalid page or limit')
  const detail=['read','inspect','resume'].includes(cmd)
  if(detail&&(!o.id||agent==='all'))usage('--id and --agent required')
- const {providers}=await call('harness-list')
+ const {providers,projects=[]}=await call('harness-list')
+ const root=o.project&&projectKey(o.project)
+ const scoped=new Set(projects.filter(p=>root&&p.roots.some(dir=>projectKey(dir)===root)).map(p=>p.id))
+ const projectNames=new Map(projects.map(p=>[p.id,p.name]))
  const items=[],sources=[]
  for(const p of providers.filter(x=>agent==='all'||x.id===agent)){
  sources.push({id:p.id,status:p.status,message:p.message})
@@ -22,14 +25,19 @@ const adapter={
  const seen=new Set()
  for(;;){
  for(const s of batch.sessions){
- if(o.project&&(!s.workspace||projectKey(s.workspace)!==projectKey(o.project)))continue
+ if(root&&!scoped.has(s.projectId)&&![s.workspace,s.mainRoot].some(dir=>{
+   if(!dir)return false
+   const key=projectKey(dir)
+   return key===root||key.startsWith(root+require('node:path').sep)
+ }))continue
  if(detail){
  if(s.id!==o.id)continue
  if(cmd==='inspect')return call('harness-inspect',agent,s.id)
  if(cmd==='resume'){
+ if(s.canResume===false)usage('仅支持继续 Antigravity CLI 会话')
  if(!process.stdin.isTTY||!process.stdout.isTTY||o.json||!/^[\w-]{1,128}$/.test(s.id))usage('resume requires a terminal and a valid session')
  await new Promise((resolve,reject)=>{
- const child=spawn(agent,agent==='codex'?['resume',s.id]:['--resume',s.id],{cwd:s.workspace||undefined,stdio:'inherit',shell:false})
+ const child=spawn(agent==='antigravity'?'agy':agent,agent==='codex'?['resume',s.id]:['--resume',s.id],{cwd:s.workspace||undefined,stdio:'inherit',shell:false})
  child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error('Agent exited '+code)))
  })
  return {resumed:s.id}
@@ -38,7 +46,7 @@ const adapter={
  if(o.cursor){try{cursor=JSON.parse(o.cursor)}catch{usage('--cursor expects JSON')}}
  return call('harness-read',agent,s.id,cursor,!!o.final)
  }
- if(o.search&&![s.title,s.workspace].some(v=>v?.toLowerCase().includes(o.search.toLowerCase())))continue
+ if(o.search&&![s.title,s.workspace,projectNames.get(s.projectId)].some(v=>v?.toLowerCase().includes(o.search.toLowerCase())))continue
  items.push({...s,agent:p.id});count++
  }
  if(batch.cursor==null||(!detail&&count>page*limit))break

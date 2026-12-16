@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { createHarnessHistory } = require('./harness-history.cjs')
+const { createHarnessHistory: createHistory } = require('./harness-history.cjs')
+const createHarnessHistory = options => createHistory({
+  antigravity: { list: async () => ({available: false}) }, ...options
+})
 const { createProjectIndex } = require('./harness-projects.cjs')
 
 const detect = async name => ({ file: `${name}.exe`, version: '1.2.3' })
