@@ -218,4 +218,4 @@ function readCodexState(file, threadId) {
   })
 }
 
-module.exports = { codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }
+module.exports = { withAppServer, codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState }

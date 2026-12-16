@@ -33,7 +33,9 @@ exports.start = async ({ handle, dir, emit }) => {
     })
 
     handle('codex-hooks', async (native, action) => {
-      const result = await require('./codex-hook-settings.cjs').manageHooks(native, dir, action)
+      const hooks = require('./codex-hook-settings.cjs')
+      const result = await hooks.manageHooks(native, dir, action)
+      if (action==='status' && result.present) result.note = await hooks.status()
       if (result.changed) emit('codex-hooks', result)
       return result
     })
@@ -84,7 +86,10 @@ exports.start = async ({ handle, dir, emit }) => {
   handle('harness-read', (event, provider, id, cursor, finalOnly, direction) => {
     return harnessHistory.read(provider, id, cursor, finalOnly === true, direction === 'latest')
   })
+  handle('session.associations', () => harnessHistory.associations())
+  handle('session.check', (native,provider,id,updatedAt)=>harnessHistory.change(native,provider,id,'check',updatedAt))
   handle('harness-change', async (native, provider, id, action, updatedAt) => {
+    if(action==='check') throw Error('无效操作')
     const changed = await harnessHistory.change(native, provider, id, action, updatedAt)
     if (changed) {
       previews.set(provider, (previews.get(provider) || []).filter(s => s.id !== id))

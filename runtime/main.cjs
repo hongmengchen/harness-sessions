@@ -191,6 +191,8 @@ async function start(id,item=installed[id]){
     lifetime.own(()=>tool.service.close())
     if(id===scheduledId)event('state',(await tool.service.call('initial')).state)
     if(manifest.contributes?.migrateMode && legacyMode!==null)await tool.service.call('mode',legacyMode!=='false',true)
+    if(!smoke && !desk && manifest.methods.includes('codex-hooks'))
+      await tool.service.call('codex-hooks','ensure').catch(()=>{})
     await wc.loadFile(path.join(root,manifest.ui))
     for(let tries=0;tries<60;tries++){
       if(await wc.executeJavaScript("!!window.desk && !!document.body.innerText.trim()"))return

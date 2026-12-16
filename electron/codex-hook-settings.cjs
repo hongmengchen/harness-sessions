@@ -37,8 +37,12 @@ function command(node, script) {
 }
 
 async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness) {
-  if (!['status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或 Codex 目录。')
+  const auto = action === 'ensure'
+  if (!['ensure','status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或 Codex 目录。')
   const file = path.join(home, 'hooks.json')
+  const marker = path.join(dir, 'hooks', createHash('sha256').update(path.resolve(home)).digest('hex')+'.json')
+  const previous = JSON.parse(await contents(marker) || '{}')
+  if (auto && (previous.removed || !await fs.stat(home).catch(()=>null) || !(await detect('codex')).file)) return {present:false}
   const original = await contents(file)
   let config
   try { config = original === null ? {} : JSON.parse(original.replace(/^\uFEFF/, '')) }
@@ -62,7 +66,8 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   }
   const present = installed.length > 0
   if (action === 'status' || (action === 'remove' && !present)) return {present}
-  const install = action === 'install'
+  if (auto && previous.registered && installed.length !== events.length) return {present}
+  const install = auto || action === 'install'
   const source = await fs.readFile(path.join(__dirname,'codex-hook.cjs'), 'utf8')
   const digest = createHash('sha256').update(source).digest('hex').slice(0,16)
   const script = path.join(dir,'hooks','codex-hook-' + digest + '.cjs')
@@ -79,7 +84,21 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
         ...(name === 'PostToolUse' && {async:true})}]})
     }
   }
-  const result = await native('confirm', {
+  const remember = async () => {
+    await fs.mkdir(path.dirname(marker),{recursive:true,mode:0o700})
+    const tmp = marker+'.'+randomUUID()
+    await fs.writeFile(tmp,JSON.stringify(install ? {registered:true} : {removed:true}),{flag:'wx',mode:0o600})
+    await fs.rename(tmp,marker)
+  }
+  if (auto && present) {
+    const before = JSON.parse(original.replace(/^\uFEFF/, '')).hooks
+    if (events.every(name=>JSON.stringify(before[name])===JSON.stringify(hooks[name])) && await contents(script)===source) {
+      if (!previous.registered) await remember()
+      return {present}
+    }
+    if (!previous.registered && installed.length !== events.length) return {present}
+  }
+  const result = auto ? {response:1} : await native('confirm', {
     type:'question', title:'Harness Sessions', message: install ? '安装 Codex 状态 Hook？' : '移除会话工具的 Codex Hook？',
     detail:[file, install ? cmd : '', events.join(' · '), install ?
       '在本机记录会话状态、时间和轮次标识，不保存正文，不参与审批。需在 Codex 中审核后才会生效。' :
@@ -100,7 +119,30 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
     if (await contents(file) !== original) throw Error('确认期间 hooks.json 已被修改，请重新核对。')
     await fs.rename(tmp,file)
   } finally { await fs.unlink(tmp).catch(()=>{}) }
+  await remember()
   return {present:install,changed:true}
 }
 
-module.exports = { manageHooks }
+function describeHooks(rows,file) {
+  const canonical = p=>{try{return require('node:fs').realpathSync.native(p)}catch{return path.resolve(p)}}
+  const expected=canonical(file)
+  const ours = rows.filter(h=>h.sourcePath && canonical(h.sourcePath)===expected && own({...h,type:h.handlerType}))
+  const active = new Set(ours.filter(h=>h.enabled && ['trusted','managed'].includes(h.trustStatus)).map(h=>h.eventName))
+  if (!ours.length) return '已注册，Codex 尚未识别，请重新加载钩子'
+  if (ours.some(h=>h.trustStatus==='modified')) return '定义已更新，请在 Codex 重新审核'
+  if (active.size===events.length) return '实时状态已启用'
+  if (active.size) return '已启用 '+active.size+'/'+events.length+' · 在 Codex 中审核其余项'
+  return ours.every(h=>!h.enabled)?'已在 Codex 禁用':'待在 Codex 的「钩子」或 /hooks 中审核启用'
+}
+
+async function status(home=process.env.CODEX_HOME || path.join(homedir(),'.codex')) {
+  try {
+    const cli=await findHarness('codex')
+    if(cli.file){
+      const result=await require('./codex-history.cjs').withAppServer(cli.file,call=>call('hooks/list',{cwds:[home]}))
+      return describeHooks(result.data.flatMap(r=>r.hooks),path.join(home,'hooks.json'))
+    }
+  } catch { /* Older CLIs may not expose hook metadata. */ }
+  return '已注册，暂时无法确认启用状态'
+}
+module.exports = { manageHooks, describeHooks, status }

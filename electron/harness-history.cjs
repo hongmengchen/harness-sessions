@@ -434,10 +434,23 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     return { ...activity, turn, revision, recordedBranch, worktree: await cached.value }
   }
 
+  async function associations() {
+    const {providers}=await list()
+    const history=await archived(providers)
+    const errors=[...providers,...history].filter(p=>p.status==='error').map(p=>p.name)
+    const rows=new Map()
+    for(const p of [...providers,...history]) for(const s of p.sessions || []){
+      const key=p.id+':'+s.id
+      rows.set(key,{key,provider:p.id,id:s.id,title:s.title,workspace:s.workspace,roots:s.roots,
+        recordedBranch:s.recordedBranch,archived:!!s.archived,updatedAt:s.updatedAt,pinned:!!s.pinned,live:s.hook?.live})
+    }
+    return {rows:[...rows.values()],errors:[...new Set(errors)]}
+  }
+
   async function change(native, provider, id, action, updatedAt) {
     const { catalog, session } = lookup(provider, id)
     const archived = !!session.archived
-    const allowed = archived ? ['unarchive', 'delete'] : ['archive']
+    const allowed = archived ? ['unarchive', 'delete','check'] : ['archive','check']
     if (!['claude', 'codex'].includes(provider) || !allowed.includes(action) ||
         typeof id !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
         !Number.isFinite(updatedAt) || session.updatedAt !== updatedAt) {
@@ -462,10 +475,11 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
         if (agents.some(a => a.sessionId === id && (a.pid || ['working','waiting'].includes(claudeActivity(a).live)))) {
           throw Error('请先关闭正在使用该会话的 Claude Code 进程。')
         }
-      } else if (action === 'delete') throw Error('无法核实 Claude 运行状态，已阻止永久删除。')
+      } else if (action === 'delete' || action === 'check') throw Error('无法核实 Claude 运行状态，已阻止永久删除。')
       return JSON.stringify([info.fileSize, info.customTitle, info.lastModified])
     }
     const revision = await check()
+    if(action==='check') return revision
     const label = { archive:'归档', unarchive:'恢复', delete:'永久删除' }[action]
     const clean = s => String(s || '未知').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 240)
     const target = [names[provider], id, clean(session.title), clean(session.workspace)].join('\n')
@@ -498,7 +512,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     return true
   }
 
-  return { list, archived, recent, more, read, inspect, change }
+  return { list, archived, recent, more, read, inspect, change, associations }
 }
 
 module.exports = { createHarnessHistory }
