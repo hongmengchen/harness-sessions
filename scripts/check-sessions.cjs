@@ -16,8 +16,8 @@ for(const p of catalog.providers){
  p.projects=catalog.projects.map(proj=>({...proj,id:p.id+':'+proj.id,name:p.id+' '+proj.name}))
 }
 catalog.projects=catalog.providers.flatMap(p=>p.projects)
-let reads=0
-ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
+let reads=0, externalLocated=false
+ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
  if(method==='harness-list')return {...catalog,providers:catalog.providers
     .filter(p=>agent!=='archived'||p.id!=='antigravity')
     .map(p=>({...p,sessions:p.sessions.filter(s=>!!s.archived===(agent==='archived'))}))}
@@ -37,8 +37,12 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
  }
  if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
- if(method==='locate')return catalog.providers.find(p=>p.id===agent)?.sessions.find(s=>s.id===id)
+ if(method==='locate'){
+  if(agent==='antigravity'&&id==='antigravity1'){await delay(250);externalLocated=true}
+  return catalog.providers.find(p=>p.id===agent)?.sessions.find(s=>s.id===id)
+ }
  if(method==='harness-read'){
+  if(agent==='antigravity'&&id==='antigravity1'&&!externalLocated)throw Error('session read before locate finished')
   assert.equal(direction,'latest')
   reads++
   const messages=Array.from({length:18},(_,i)=>({role:i%2?'assistant':'user',blocks:[{text:(cursor?'Earlier':agent+' Example')+' '+i}]}))
