@@ -19,9 +19,10 @@ catalog.projects=catalog.providers.flatMap(p=>p.projects)
 const notes=require(path.join(root,'electron/notebook.cjs')).notebook(profile,(name,value)=>{
  for(const w of BrowserWindow.getAllWindows())w.webContents.send('tool:'+name,value)
 })
-let reads=0, saves=0, saveDelay=0, externalLocated=false
+let reads=0, saves=0, saveDelay=0, externalLocated=false, assetReads=0
 ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
  if(method==='notebook'){
+  if(agent==='asset')assetReads++
   if(agent==='save'){
    saves++
    if(saveDelay){const ms=saveDelay;saveDelay=0;await delay(ms)}
@@ -192,7 +193,7 @@ app.whenReady().then(async()=>{
    await delay(40)
    await wc.insertText(value)
  }
- await write('## 阶段决定\n\n先做 **本地验证**，审查前不合并。\n\n[ ] 核对凭据\n- [x] 完成第一步\n\n> - [ ] 引用中的示例\n\n```md\n- [ ] 代码中的示例\n```\n\n| 阶段 | 状态 |\n| --- | --- |\n| 设计 | 待办 |')
+ await write('## 阶段决定\n\n先做 **本地验证**，审查前不合并。\n\n[ ] 核对凭据\n\n- [x] 完成第一步\n\n> - [ ] 引用中的示例\n\n```md\n- [ ] 代码中的示例\n```\n\n| 阶段 | 状态 |\n| --- | --- |\n| 设计 | 待办 |')
  const savesBeforeShortcut=saves
  await press('S',['control'])
  for(let i=0;i<10&&saves===savesBeforeShortcut;i++)await delay(10)
@@ -294,6 +295,18 @@ app.whenReady().then(async()=>{
  assert.match((await notes('get',noteSession)).body,/assets\/[a-f0-9]{64}\.png/)
  await click('.note-tools button:last-child')
  await wait('document.querySelector(".note-preview img")?.naturalWidth===1')
+ const imageReads=assetReads
+ const aligned=await js(`(()=>{
+   const item=document.querySelector('.note-preview .note-task'),box=item.querySelector('input').getBoundingClientRect(),paragraph=item.querySelector('p')?.getBoundingClientRect()
+   window.previewImage=document.querySelector('.note-preview img')
+   return !!paragraph&&Math.abs(box.top-paragraph.top)<12&&paragraph.left>box.right
+ })()`)
+ assert.ok(aligned,'loose task paragraphs begin on the checkbox line')
+ await click('.note-preview .note-task input')
+ await delay(650)
+ assert.ok(await js('window.previewImage===document.querySelector(".note-preview img")'),'unrelated updates preserve the image element')
+ assert.equal(assetReads,imageReads,'checkbox and save updates do not reload the image')
+ await click('.note-preview .note-task input')
  await click('.note-tools button:last-child')
  await write('快速切换会话')
  wc.send('tool:external-session',{agent:'claude',id:'claude3'})
