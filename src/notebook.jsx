@@ -1,10 +1,11 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw} from 'lucide-react'
+import {Check, Code2, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save} from 'lucide-react'
 import {checklist,normalize} from '../electron/note-markdown.mjs'
 import './notebook.css'
 
+const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
 export const Markers=React.createContext({})
 const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
 const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
@@ -114,7 +115,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
   const key=session.key
   const [note,setNote]=useState(null)
   const [body,display]=useState('')
-  const [edit,editing]=useState(false)
+  const [edit,editing]=useState(true)
+  const [source,showSource]=useState(false)
   const [error,report]=useState('')
   const [saving,status]=useState(false)
   const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
@@ -128,8 +130,12 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
   }
   function flush(){
     const s=state.current
+    if(s.alive&&(s.composing||input.current?.composing)){clearTimeout(s.timer);s.timer=setTimeout(flush,200);return}
+    input.current?.commitNoteTable?.(s.alive)
     clearTimeout(s.timer)
     if(!s.dirty||s.writing||s.blocked)return
+    const normalized=normalize(s.text)
+    if(normalized!==s.text){s.text=normalized;if(s.alive)display(normalized)}
     s.writing=true
     const snapshot=s.text
     queue(key,async()=>{
@@ -155,6 +161,12 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
     s.text=text;s.dirty=true
     if(s.blocked)drafts.set(key,{body:text,rev:s.rev})
     if(s.alive){display(text);status(!s.blocked)}
+    clearTimeout(s.timer)
+    s.timer=setTimeout(flush,260)
+  }
+  function tableChanged(){
+    const s=state.current
+    if(s.alive&&!s.blocked)status(true)
     clearTimeout(s.timer)
     s.timer=setTimeout(flush,260)
   }
@@ -208,16 +220,21 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
   function insert(text,range){
     const current=state.current.text
     const [a,b]=range||[current.length,current.length]
+    if(edit&&input.current){
+      input.current.dispatch({changes:{from:a,to:b,insert:text},selection:{anchor:a+text.length},userEvent:'input'})
+      input.current.focus()
+      return
+    }
     change(current.slice(0,a)+text+current.slice(b))
     if(state.current.alive){
       editing(true)
-      requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(a+text.length,a+text.length)})
+      requestAnimationFrame(()=>{input.current?.dispatch({selection:{anchor:a+text.length}});input.current?.focus()})
     }
   }
   async function attach(image){
     if(!image||!note)return
     const el=input.current, before=state.current.text
-    const range=el?[el.selectionStart,el.selectionEnd]:null
+    const range=el?[el.state.selection.main.from,el.state.selection.main.to]:null
     try{
       if(!/^image\/(png|webp|jpeg)$/.test(image.type)||image.size>8388608)throw Error('请选择 8 MB 以内的 PNG、JPEG 或 WebP')
       const base64=await new Promise((resolve,reject)=>{
@@ -241,6 +258,11 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
     try{setNote(await call('review',session,{revision:note.revision}))}catch(e){report(reason(e))}
   }
   return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
+    onKeyDownCapture={e=>{
+      if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.nativeEvent.isComposing)return
+      if(e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();flush()}
+      if(edit&&e.key==='Enter'){e.preventDefault();e.stopPropagation();flush();editing(false)}
+    }}
     onKeyDown={e=>{if(e.key==='Escape')setTab('')}}>
     <div className="note-resize" role="separator" aria-label="调整笔记宽度" tabIndex={0} aria-orientation="vertical"
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
@@ -269,18 +291,20 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
           <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files[0]);e.target.value=''}}/>
           <button title="添加图片" onClick={()=>file.current.click()}><ImagePlus size={16}/></button>
           <button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>
-          <button onClick={()=>{change(normalize(body));editing(!edit)}}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'预览':'编辑'}</button>
+          <button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>
+          {edit&&<button title={source?'切换到实时编辑':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
+          <button onClick={()=>{flush();editing(!edit)}}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读':'编辑'}</button>
         </div>
         {!!items.length&&<progress value={done} max={items.length}/>}
-        {edit?<textarea ref={input} autoFocus aria-label="Markdown 笔记" value={body} spellCheck={false}
-          placeholder="记录决定、下一步或暂缓原因…&#10;&#10;[ ] 输入待办&#10;Ctrl + V 粘贴截图"
-          onPaste={e=>{const image=e.clipboardData.files[0];if(image){e.preventDefault();attach(image)}}}
-          onChange={e=>{const s=e.target, start=s.selectionStart;const raw=s.value;const normalized=normalize(raw);change(normalized);if(normalized!==raw){const next=start+normalized.length-raw.length;requestAnimationFrame(()=>s.setSelectionRange(next,next))}}} onBlur={()=>{change(normalize(state.current.text));flush()}}
-          onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){change(normalize(body));editing(false)}}}/>:
+        {edit?<React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开编辑器…</div>}>
+          <NoteEditor value={body} readValue={()=>state.current.text} mode={source?'source':'live'} editorRef={input}
+            onChange={change} onSave={flush} onBlur={flush} onImage={attach} onTableChange={tableChanged}
+            onComposition={active=>{state.current.composing=active}} loadAsset={src=>call('asset',session,{src})}/>
+        </React.Suspense>:
           <div ref={panel} className="note-scroll">{body.trim()?<Preview {...{session,body,items,change,jump}}/>:
             <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}</div>}
         <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
-          {edit?<span>Ctrl + Enter 预览</span>:!items.length&&body.trim()&&<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>}
+          {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读</span>:!items.length&&body.trim()&&<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>}
         </footer>
       </>}
     </>}
