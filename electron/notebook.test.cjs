@@ -13,6 +13,24 @@ async function fixture(t){
   return {dir,call:notebook(dir)}
 }
 const session={provider:'codex',id:randomUUID(),title:'分支开发',workspace:'demo'}
+test('temporary rename locks retry without overwriting a concurrent edit',async t=>{
+  const {call}=await fixture(t)
+  const blank=await call('get',session)
+  const rename=fs.rename
+  let locks=0
+  t.mock.method(fs,'rename',async (from,to)=>{
+    if(path.basename(to)==='note.md' && ++locks!==2){
+      if(locks===3)await fs.writeFile(to,'external edit')
+      throw Object.assign(Error('locked'),{code:'EPERM'})
+    }
+    return rename(from,to)
+  })
+  const n=await call('save',session,{revision:blank.revision,body:'first'})
+  assert.equal(locks,2)
+  assert.equal(n.body,'first')
+  await assert.rejects(call('save',session,{revision:n.revision,body:'next'}),/文件已变化/)
+  assert.equal((await call('get',session)).body,'external edit')
+})
 test('markdown persistence, source checkboxes, cross-provider isolation and stale revisions',async t=>{
   const {call,dir}=await fixture(t)
   const {normalize}=await import('./note-markdown.mjs')

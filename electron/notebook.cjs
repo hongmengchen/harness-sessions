@@ -24,11 +24,20 @@ async function read(file,max=limit) {
   if(stat.size>max)throw Error('笔记或附件过大')
   return fs.readFile(file,'utf8')
 }
-async function atomic(file,text) {
+async function atomic(file,text,expected) {
   const tmp=file+'.'+randomUUID()
   try {
     await fs.writeFile(tmp,text,{mode:0o600,flag:'wx'})
-    await fs.rename(tmp,file)
+    // Windows readers can briefly hold the destination without delete sharing.
+    // Keep the original intact and recheck its contents before every retry.
+    for(let attempt=0;;attempt++){
+      if(expected!==undefined && hash(await read(file))!==expected)throw Error('文件已变化，请重新加载')
+      try { await fs.rename(tmp,file);break }
+      catch(e){
+        if(attempt>=5 || !['EPERM','EACCES','EBUSY'].includes(e.code))throw e
+        await require('node:timers/promises').setTimeout(25*2**attempt)
+      }
+    }
   } finally { await fs.unlink(tmp).catch(absent) }
 }
 function validImage(bytes,ext) {
@@ -152,7 +161,7 @@ exports.notebook = function notebook(dir,emit=()=>{}) {
       const file=path.join(sub,'note.md')
       if(hash(await read(file))!==note.revision)throw Error('文件已变化，请重新加载')
       await atomic(path.join(sub,'session.json'),JSON.stringify(meta))
-      if(body!==note.body)await atomic(file,body)
+      if(body!==note.body)await atomic(file,body,note.revision)
       cache.delete(key(session))
       const result=await load(sub)
       emit('notes-changed',{provider:session.provider,id:session.id,revision:result.revision})
