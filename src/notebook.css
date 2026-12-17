@@ -43,6 +43,15 @@
 .notebook progress::-webkit-progress-value{background:var(--accent)}
 .notebook textarea,.note-scroll{flex:1;min-height:0;overflow:auto;padding:16px 19px 28px}
 .notebook textarea{resize:none;background:var(--base);border:0;color:var(--ink);font:14px/1.8 Consolas,'Microsoft YaHei UI',monospace;outline:0}
+.note-editor{flex:1;min-height:0;overflow:hidden;background:var(--base);--cds-text-primary:var(--ink);--cds-text-secondary:var(--muted);--cds-link-primary:var(--accent);--cds-border-subtle-02:var(--line);--cds-layer-01:var(--panel);--cds-layer-02:var(--raised);--cds-layer-accent-01:var(--raised);--cds-layer-accent-hover-01:var(--line);--cds-icon-primary:var(--ink);--cds-background:var(--base);--cds-focus:var(--accent);--cds-highlight:var(--tint)}
+.note-editor-loading{flex:1;padding:16px 19px;color:var(--muted);font-size:13px}
+.note-editor .cm-editor{height:100%;font-size:14px}
+.note-editor .cm-scroller{overflow:auto;padding:16px 19px 28px;font-family:inherit}
+.note-editor .cm-content{max-width:none;padding:0;font-family:inherit;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.note-editor .cm-placeholder{color:var(--muted);white-space:pre-wrap}
+.note-editor .cm-task-checkbox{accent-color:var(--accent);cursor:pointer}
+.note-editor .cm-note-image{display:inline-block;max-width:100%;color:var(--muted)}
+.note-editor .cm-note-image img{display:block;max-width:100%;height:auto;border-radius:5px}
 .note-scroll .note-preview{font-size:14px;user-select:text}
 .note-preview img{display:block;max-width:100%;height:auto;border-radius:5px}
 .note-preview blockquote{border-left:2px solid var(--accent);padding:8px 12px;margin:12px 0 0;background:var(--tint);font-size:13px}

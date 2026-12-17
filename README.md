@@ -66,7 +66,8 @@ TUI 按 `g` 选择 Antigravity，回车从最新一页打开。CLI 使用 `read 
 
 - 打开 Codex、Claude Code 或 Antigravity 会话，点右上角的侧栏按钮，在「笔记」和「详情」之间切换。右栏可拖动，窄窗口中覆盖阅读区。Git 分支可以复制，归档和关联清理位于更多菜单。
 - 消息悬停时可以摘录全文或选中的部分，也可加入待办。「回到原文」会按需读取历史页。原文不可用或存在歧义时保留摘录。只有摘要的会话也可以记笔记。
-- Markdown 自动保存。编辑时用 Ctrl + V 粘贴截图，或上传 PNG、JPEG、WebP（每张最多 8 MB）。Ctrl + Enter 返回预览。行首输入 `[ ]` 可创建任务，代码和引用不计为个人待办。
+- 笔记直接以 Markdown 保存，编辑时实时显示标题、强调、列表、待办、表格和本地图片。工具栏可切换源码和阅读视图。编辑内容自动保存，也可按 Ctrl + S 立即保存，按 Ctrl + Enter 切换到阅读视图。行首输入 `[ ]` 可创建任务，代码和引用不计为个人待办。
+- 用 Ctrl + V 粘贴截图，或上传 PNG、JPEG、WebP（每张最多 8 MB）。编辑器显示本笔记中的附件，其他图片引用会保留在 Markdown 源码中。
 - 左栏列表勾选图标打开跨会话待办，勾选会回写原笔记。「全部笔记」可查看已完成或已失去原会话的记录。搜索栏也匹配笔记文本。
 - 数据保存在 `~/.config/hmck/harness-sessions/notes/<会话键>/`，包含 `note.md`、`session.json`、`assets/`。会话键由 Agent 类型及原生会话 ID 计算。独立版与插件共享笔记。正文以本地明文存储，每篇最多 1 MB。归档、删除会话以及清理工作树均保留笔记和图片。请将需要保密的笔记目录纳入本机访问控制与备份范围。
 - 砚青已开启且收到本轮结束事件时，点击提醒可直接进入笔记。全部勾选后不再附加待办提示，普通完成和失败通知独立保留。没有任务的文字或图片笔记可标记已阅。
@@ -131,6 +132,6 @@ Windows 独立版可以接收 Skill Stats 发起的本机会话跳转。两款�
 
 ## 开源许可
 
-本项目采用 [MIT License](LICENSE)。第三方依赖遵循各自的许可证。
+本项目采用 [MIT License](LICENSE)。笔记实时编辑使用 [CodeMirror](https://codemirror.net/) 和 [live-markdown-core](https://github.com/getlatentic/live-markdown)。第三方依赖遵循各自的许可证，插件包内附带编辑器相关许可文件。
 
 发布统一使用 [Release channels](.github/workflows/release.yml)。参见 [渠道和版本规则](https://github.com/hongmengchen/harness-desk/blob/main/distribution/README.md)。

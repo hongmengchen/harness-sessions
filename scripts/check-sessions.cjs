@@ -19,9 +19,15 @@ catalog.projects=catalog.providers.flatMap(p=>p.projects)
 const notes=require(path.join(root,'electron/notebook.cjs')).notebook(profile,(name,value)=>{
  for(const w of BrowserWindow.getAllWindows())w.webContents.send('tool:'+name,value)
 })
-let reads=0, externalLocated=false
+let reads=0, saves=0, saveDelay=0, externalLocated=false
 ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
- if(method==='notebook')return notes(agent,id,cursor)
+ if(method==='notebook'){
+  if(agent==='save'){
+   saves++
+   if(saveDelay){const ms=saveDelay;saveDelay=0;await delay(ms)}
+  }
+  return notes(agent,id,cursor)
+ }
  if(method==='harness-list')return {...catalog,providers:catalog.providers
     .filter(p=>agent!=='archived'||p.id!=='antigravity')
     .map(p=>({...p,sessions:p.sessions.filter(s=>!!s.archived===(agent==='archived'))}))}
@@ -174,10 +180,89 @@ app.whenReady().then(async()=>{
  win.setSize(1460,850)
  nativeTheme.themeSource='dark'
  await click('[title="笔记与详情"]')
- await wait('!!document.querySelector(".note-empty")')
- await click('.note-empty')
- const write=async value=>js('(()=>{const x=document.querySelector(".notebook textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(x,'+JSON.stringify(value)+');x.dispatchEvent(new Event("input",{bubbles:true}))})()')
- await write('## 阶段决定\n\n先做本地验证，审查前不合并。\n\n[ ] 核对凭据\n- [x] 完成第一步')
+ await wait('!!document.querySelector(".note-editor .cm-content")')
+ const noteSession={provider:'antigravity',id:'antigravity1'}
+ const press=async(key,modifiers=[])=>{
+   wc.sendInputEvent({type:'keyDown',keyCode:key,modifiers})
+   wc.sendInputEvent({type:'keyUp',keyCode:key,modifiers})
+ }
+ const write=async value=>{
+   await js('document.querySelector(".note-editor .cm-content").focus()')
+   await press('A',['control'])
+   await delay(40)
+   await wc.insertText(value)
+ }
+ await write('## 阶段决定\n\n先做 **本地验证**，审查前不合并。\n\n[ ] 核对凭据\n- [x] 完成第一步\n\n> - [ ] 引用中的示例\n\n```md\n- [ ] 代码中的示例\n```\n\n| 阶段 | 状态 |\n| --- | --- |\n| 设计 | 待办 |')
+ const savesBeforeShortcut=saves
+ await press('S',['control'])
+ for(let i=0;i<10&&saves===savesBeforeShortcut;i++)await delay(10)
+ assert.ok(saves>savesBeforeShortcut,'Ctrl+S starts the save without waiting for the debounce')
+ await wait('!!document.querySelector(".cm-heading--2") && !!document.querySelector(".cm-strong")')
+ await wait('document.querySelectorAll(".cm-task-checkbox").length===2')
+ assert.ok(await js('document.querySelector(".cm-task-checkbox").getAttribute("aria-label").includes("核对凭据")'))
+ await click('.cm-task-checkbox')
+ await wait('document.querySelectorAll(".cm-task-checkbox:checked").length===2')
+ await click('.cm-task-checkbox')
+ await wait('document.querySelectorAll(".cm-task-checkbox:checked").length===1')
+ await wait(`!!document.querySelector(".cm-table-widget td[data-row='1'][data-col='1']")`)
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ assert.match((await notes('get',noteSession)).body,/- \[ \] 核对凭据/)
+ // A table cell keeps an in-flight edit outside the CodeMirror document.
+ // Ctrl+S and the automatic save must include that edit without losing focus.
+ await js(`(()=>{
+   const el=document.querySelector('.cm-table-widget td[data-row="1"][data-col="1"]')
+   const r=el.getBoundingClientRect(), props={button:0,bubbles:true,clientX:r.left+5,clientY:r.top+5}
+   el.dispatchEvent(new MouseEvent('mousedown',props));window.dispatchEvent(new MouseEvent('mouseup',props))
+ })()`)
+ await wait('!!document.querySelector(".cm-table-widget td[contenteditable]")')
+ await js(`(()=>{const el=document.querySelector('.cm-table-widget td[contenteditable]');el.textContent='已验证';el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))})()`)
+ const beforeTableSave=saves
+ await press('S',['control'])
+ for(let i=0;i<10&&saves===beforeTableSave;i++)await delay(10)
+ assert.ok(saves>beforeTableSave,'Ctrl+S commits an active table cell')
+ for(let i=0;i<70&&!(await notes('get',noteSession)).body.includes('已验证');i++)await delay(50)
+ assert.match((await notes('get',noteSession)).body,/\| 设计 \| 已验证 \|/)
+ assert.ok(await js('document.activeElement.matches(".cm-table-widget td[contenteditable]")'),'saving preserves table focus')
+ await js(`(()=>{const el=document.querySelector('.cm-table-widget td[contenteditable]');el.textContent='已自动保存';el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))})()`)
+ for(let i=0;i<70&&!(await notes('get',noteSession)).body.includes('已自动保存');i++)await delay(50)
+ assert.match((await notes('get',noteSession)).body,/已自动保存/)
+ assert.ok(await js('document.activeElement.matches(".cm-table-widget td[contenteditable]")'),'automatic save preserves table focus')
+ await js(`(()=>{const el=document.querySelector('.cm-table-widget td[contenteditable]');el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));el.textContent='中文输入';el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertCompositionText',isComposing:true}))})()`)
+ await delay(350)
+ assert.match((await notes('get',noteSession)).body,/已自动保存/,'do not commit a table cell during IME composition')
+ await js(`document.querySelector('.cm-table-widget td[contenteditable]').dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))`)
+ for(let i=0;i<70&&!(await notes('get',noteSession)).body.includes('中文输入');i++)await delay(50)
+ assert.match((await notes('get',noteSession)).body,/中文输入/,'save resumes after IME composition')
+ const contrast=async()=>{
+   const [fg,bg]=await js(`(()=>{const s=getComputedStyle(document.querySelector('.cm-table-widget th'));return [s.color,s.backgroundColor]})()`)
+   const luminance=color=>{
+     const rgb=color.match(/[\d.]+/g).slice(0,3).map(Number).map(c=>c/255).map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4)
+     return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]
+   }
+   const a=luminance(fg),b=luminance(bg)
+   return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)
+ }
+ assert.ok(await contrast()>=4.5,'dark table headers remain readable')
+ nativeTheme.themeSource='light'
+ await delay(100)
+ assert.ok(await contrast()>=4.5,'light table headers remain readable')
+ nativeTheme.themeSource='dark'
+ await delay(100)
+ if(process.env.SESSION_PREVIEW){
+   await delay(250)
+   fs.writeFileSync(process.env.SESSION_PREVIEW.replace('.png','-editor.png'),(await wc.capturePage()).toPNG())
+ }
+ await js(`(()=>{const el=document.querySelector('.cm-table-widget td[contenteditable]');el.textContent='切换后保留';el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))})()`)
+ wc.send('tool:external-session',{agent:'claude',id:'claude3'})
+ await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
+ for(let i=0;i<70&&!(await notes('get',noteSession)).body.includes('切换后保留');i++)await delay(50)
+ assert.match((await notes('get',noteSession)).body,/切换后保留/,'switching sessions commits the active table cell')
+ wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
+ await wait('!!document.querySelector(".cm-table-widget")')
+ await click('[title="切换到 Markdown 源码"]')
+ await wait(text('.note-editor .cm-content')+'?.includes("## 阶段决定")')
+ await click('[title="切换到实时编辑"]')
+ await wait('!!document.querySelector(".cm-heading--2")')
  await click('.note-tools button:last-child')
  await wait('document.querySelectorAll(".note-task input").length===2')
  await wait(text('.notebook footer')+'?.includes("已保存")')
@@ -203,21 +288,54 @@ app.whenReady().then(async()=>{
  await wait('!!document.querySelector(".notebook:not([hidden]) .note-task")')
  await click('.note-tools button:last-child')
  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
- await js("(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('"+png+"'),c=>c.charCodeAt(0))],'shot.png',{type:'image/png'}));document.querySelector('.notebook textarea').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))})()")
- await wait('document.querySelector(".notebook textarea").value.includes("assets/")')
+ await js("(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('"+png+"'),c=>c.charCodeAt(0))],'shot.png',{type:'image/png'}));document.querySelector('.note-editor .cm-content').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}))})()")
+ await wait('document.querySelector(".cm-note-image img")?.naturalWidth===1')
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ assert.match((await notes('get',noteSession)).body,/assets\/[a-f0-9]{64}\.png/)
  await click('.note-tools button:last-child')
  await wait('document.querySelector(".note-preview img")?.naturalWidth===1')
  await click('.note-tools button:last-child')
  await write('快速切换会话')
  wc.send('tool:external-session',{agent:'claude',id:'claude3'})
  await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
- await wait('!!document.querySelector(".note-empty")')
+ await wait('!!document.querySelector(".note-editor .cm-content")')
  wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
- await wait(text('.note-preview')+'?.includes("快速切换会话")')
+ await wait(text('.note-editor .cm-content')+'?.includes("快速切换会话")')
  await js("(()=>{const x=document.querySelector('.session-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,'快速切换');x.dispatchEvent(new Event('input',{bubbles:true}))})()")
  await wait('document.querySelectorAll(".note-results button").length===1')
  await click('.note-results button')
  await wait(text('.note-preview')+'?.includes("快速切换会话")')
+ await click('.note-tools button:last-child')
+ await write('视觉编辑')
+ await press('A',['control'])
+ await delay(40)
+ await press('B',['control'])
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='**视觉编辑**';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'**视觉编辑**','formatting acts on the Markdown source')
+ await press('Z',['control'])
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='视觉编辑';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'视觉编辑','undo restores the unformatted text')
+ const original='---\n# 保留注释和引号\nkey: "value"\n---\n\n正文'
+ await write(original)
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!==original;i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,original,'Markdown frontmatter stays byte-for-byte intact')
+ await write('第一次保存')
+ saveDelay=450
+ await press('S',['control'])
+ await write('写入期间的最新草稿')
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='写入期间的最新草稿';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'写入期间的最新草稿','save again after an in-flight write')
+ const previous=await notes('get',noteSession)
+ await write('本窗口保留的草稿')
+ await notes('save',noteSession,{revision:previous.revision,body:'另一个窗口的更新'})
+ await press('S',['control'])
+ await wait(text('.note-error')+'?.includes("其他窗口")')
+ assert.ok(await js(text('.cm-content')+'?.includes("本窗口保留的草稿")'),'conflict keeps the local draft')
+ assert.equal((await notes('get',noteSession)).body,'另一个窗口的更新')
  console.log('Session UI: passed')
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})
