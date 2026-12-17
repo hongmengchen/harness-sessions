@@ -346,7 +346,8 @@ export function HarnessHistory() {
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
   const pendingJump = useRef(null)
-  useEffect(()=>window.desk?.on('project',({project,agent,id,initial,fromTray,fromPet})=>{
+  useEffect(()=>{
+    const onProject=({project,agent,id,initial,fromTray,fromPet})=>{
     pendingJump.current=null
     invalidatePageRequest()
     setError('')
@@ -366,7 +367,11 @@ export function HarnessHistory() {
     }
     if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
     if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
-  }),[])
+    }
+    const offProject=window.desk?.on('project',onProject)
+    const offExternal=window.desk?.on('external-session',onProject)
+    return ()=>{offProject?.();offExternal?.()}
+  },[])
   const [selectedKey, setSelectedKey] = useState('')
   const [finalOnly, setFinalOnly] = useState(true)
   useEffect(() => {

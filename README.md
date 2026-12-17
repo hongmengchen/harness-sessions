@@ -112,6 +112,10 @@ Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`�
 
 不提供批量删除、CLI 无交互删除或自动清理 Git 分支及工作树。
 
+## 独立应用跳转
+
+Windows 独立版可以接收 Skill Stats 发起的本机会话跳转。两款独立应用需更新至支持此功能的版本。跳转只读取所选会话，不会向 Agent 发送消息。
+
 ## 相关项目
 
 [Harness Desk](https://github.com/hongmengchen/harness-desk) · [Git Branch Manager](https://github.com/hongmengchen/git-branch-manager) · [Skill Stats](https://github.com/hongmengchen/skill-stats)

@@ -37,6 +37,7 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
  }
  if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
+ if(method==='locate')return catalog.providers.find(p=>p.id===agent)?.sessions.find(s=>s.id===id)
  if(method==='harness-read'){
   assert.equal(direction,'latest')
   reads++
@@ -48,8 +49,17 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
 })
 app.whenReady().then(async()=>{
  nativeTheme.themeSource='dark'
+ const pendingWin=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,preload:path.resolve(__dirname,'../runtime/plugin-preload.cjs')}})
+ await pendingWin.loadURL('data:text/html,<body>Ready</body>')
+ pendingWin.webContents.send('tool:external-session',{agent:'codex',id:'first'})
+ pendingWin.webContents.send('tool:external-session',{agent:'claude',id:'last'})
+ await delay(50)
+ await pendingWin.webContents.executeJavaScript('window.desk.on("external-session", v=>{ window.receivedExternal=v }); true')
+ await delay(50)
+ assert.deepEqual(await pendingWin.webContents.executeJavaScript('window.receivedExternal'),{agent:'claude',id:'last'})
  const win=new BrowserWindow({width:980,height:740,show:false,webPreferences:{offscreen:true,preload:path.resolve(__dirname,'../runtime/plugin-preload.cjs'),backgroundThrottling:false,additionalArguments:['--desk-split=292']}})
- const wc=win.webContents, js=script=>wc.executeJavaScript(script)
+ pendingWin.destroy()
+ const wc=win.webContents, js=script=>wc.executeJavaScript(script).catch(e=>{console.error('UI test expression',script);throw e})
  await win.loadFile(path.join(root,'dist/index.html'))
  async function wait(query){
    for(let i=0;i<70;i++){if(await js(query))return;await delay(50)}
@@ -151,6 +161,8 @@ app.whenReady().then(async()=>{
  await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
  for(let i=0;i<40&&reads===before;i++)await delay(50)
  assert(reads>before,'second click must open the latest page')
+ wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
+ await wait(text('.session-reader-scroll')+'?.includes("antigravity Example")')
  console.log('Session UI: passed')
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})

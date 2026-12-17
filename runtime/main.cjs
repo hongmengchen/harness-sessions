@@ -41,6 +41,25 @@ let availableVersion=''
 let update='idle',updateText='',catalog=[],builtins=[]
 const live=new Map(),errors=new Map()
 const pinned=new Set(['plugins','settings','discover'])
+const {parseExternalSession}=require('./external-session.cjs')
+let externalReady=false,externalRunning=false
+let externalPending=!desk?parseExternalSession(process.argv):null
+async function flushExternalSession(){
+  if(!externalReady || externalRunning)return
+  externalRunning=true
+  try {
+    while(externalPending){
+      const target=externalPending
+      externalPending=null
+      show()
+      await select('harness-sessions')
+      const tool=live.get('harness-sessions')
+      if(!tool || errors.has('harness-sessions'))throw Error('会话工具未能启动')
+      tool.view.webContents.send('tool:external-session',target)
+    }
+  } catch(error) { if(!smoke)dialog.showErrorBox(pkg.productName,error.message) }
+  finally { externalRunning=false; if(externalPending)void flushExternalSession() }
+}
 
 function read(file,fallback){
   try{return JSON.parse(fs.readFileSync(file,'utf8'))}
@@ -430,6 +449,8 @@ async function init(){
     try{await start(scheduledId)}catch(e){errors.set(scheduledId,e.message)}
   }
   await host('select',installed[settings.lastTool]?.enabled?settings.lastTool:catalog.find(x=>installed[x.id]?.enabled)?.id||'plugins')
+  externalReady=true
+  await flushExternalSession()
   initUpdates()
   if(smoke){
     const labels=trayMenu().items.map(item=>item.label)
@@ -441,7 +462,11 @@ async function init(){
 }
 if(!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance',()=>{if(win)show()})
+  app.on('second-instance',(_event,argv)=>{
+    if(!desk){const target=parseExternalSession(argv);if(target)externalPending=target}
+    if(win)show()
+    void flushExternalSession()
+  })
   app.on('before-quit',e=>{
     if(!quitting && update==='ready' && settings.updates.onExit!==false && !working && !busy()){
       e.preventDefault()
