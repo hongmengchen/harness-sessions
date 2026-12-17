@@ -18,14 +18,20 @@ import {tableV2Interaction} from '@latentic/live-markdown-core/codemirror/tablev
 import {tableV2Sync} from '@latentic/live-markdown-core/codemirror/tablev2/tableV2Sync'
 import {highlightExtension} from '@latentic/live-markdown-core/codemirror/extensions/highlightExtension'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
-import {toggleTask} from '../electron/note-markdown.mjs'
+import {setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 
 const localAsset=/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/
 const markerCache=new WeakMap()
+const blockCache=new WeakMap()
 function sortable(state,marker){
   let markers=markerCache.get(state.doc)
   if(!markers){markers=sortableMarkers(state.doc.toString());markerCache.set(state.doc,markers)}
   return markers.has(marker)
+}
+function blockAt(state,marker){
+  let blocks=blockCache.get(state.doc)
+  if(!blocks){blocks=new Map(taskBlocks(state.doc.toString()).map(block=>[block.rows[0].marker,block]));blockCache.set(state.doc,blocks)}
+  return blocks.get(marker)
 }
 
 class NoteImage extends WidgetType {
@@ -52,8 +58,8 @@ class NoteImage extends WidgetType {
 }
 
 class NoteTask extends WidgetType {
-  constructor(from,checked,label,canSort,autoSort){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort}
-  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort}
+  constructor(from,checked,label,canSort,autoSort,block){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort;this.block=block}
+  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block===this.block}
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
     if(this.canSort){
@@ -63,6 +69,25 @@ class NoteTask extends WidgetType {
       grip.setAttribute('aria-label','调整任务顺序：'+(this.label||'待办')+'。按上下方向键移动')
       grip.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>'
       wrapper.append(grip)
+    }
+    if(this.block){
+      const control=document.createElement('span');control.className='note-block-mode'+(this.block==='inherit'?'':' customized');control.dataset.noteBlock=String(this.from)
+      control.title='待办块自动排序：'+(this.block==='inherit'?'跟随全局':this.block==='on'?'开启':'关闭')
+      control.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg>'
+      const select=document.createElement('select')
+      select.setAttribute('aria-label','待办块排序：'+(this.label||'待办'))
+      select.title=control.title
+      for(const [value,text] of [['inherit','跟随全局'],['on','开启'],['off','关闭']])select.add(new Option(text,value))
+      select.value=this.block
+      select.addEventListener('mousedown',event=>event.stopPropagation())
+      select.addEventListener('change',event=>{
+        event.stopPropagation()
+        const result=setBlockSort(view.state.doc.toString(),this.from,select.value)
+        if(!result){select.value=this.block;return}
+        view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},userEvent:'input.format.task',annotations:isolateHistory.of('full')})
+        requestAnimationFrame(()=>view.dom.querySelector('[data-note-block="'+result.marker+'"] select')?.focus({preventScroll:true}))
+      })
+      control.append(select);wrapper.append(control)
     }
     const input=document.createElement('input')
     input.type='checkbox';input.className='cm-task-checkbox';input.checked=this.checked
@@ -105,6 +130,7 @@ function liveExtensions(load,table,autoSort){
     nodeRulesFacet.of({
       // Match the existing reader's treatment of HTML and local-only images.
       HTMLBlock:raw('HTML source'), HTMLTag:raw('HTML source'),
+      CommentBlock:ctx=>/^<!-- harness-sessions:task-sort=(on|off) -->$/.test(ctx.state.sliceDoc(ctx.from,ctx.to).trim())?{paint:'hide'}:{paint:'none'},
       TaskMarker:ctx=>{
         for(let node=ctx.node.parent;node;node=node.parent)
           if(node.name==='Blockquote'||node.name==='FencedCode'||node.name==='CodeBlock')return {paint:'none'}
@@ -112,7 +138,7 @@ function liveExtensions(load,table,autoSort){
         const line=ctx.state.doc.lineAt(ctx.to)
         const label=ctx.state.sliceDoc(ctx.to,line.to).trim().slice(0,240)
         const spaceFollows=ctx.state.doc.sliceString(ctx.to,ctx.to+1)===' '
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort)}),
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort,blockAt(ctx.state,ctx.from)?.mode)}),
           ...(spaceFollows?{atomicTo:ctx.to+1}:{})}
       },
       Image:ctx=>{

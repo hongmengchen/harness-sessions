@@ -49,7 +49,7 @@ export function taskGroups(body) {
       })
       // Inline-nested lists share a line with a parent marker; moving those
       // lines independently could change their parent, so leave them intact.
-      if(rows.filter(row=>row.marker!==null).length>1 && rows.every(row=>
+      if(rows.some(row=>row.marker!==null) && rows.every(row=>
         /^[ \t]*$/.test(body.slice(row.start,row.at))) &&
         rows.every((row,i)=>!i||rows[i-1].end<=row.start))
         groups.push({at:node.position.start.offset,ordered:node.ordered,rows})
@@ -58,6 +58,65 @@ export function taskGroups(body) {
   }
   walk(tree(body))
   return groups
+}
+
+// Blank lines and ordinary list items define independent task blocks, even
+// when Markdown considers them part of one loose list.
+function blockSetting(body,start){
+  if(!start)return null
+  const from=body.lastIndexOf('\n',start-2)+1
+  const match=/^[ \t]*<!-- harness-sessions:task-sort=(on|off) -->[ \t]*\r?\n$/.exec(body.slice(from,start))
+  return match?{from,to:start,mode:match[1]}:null
+}
+export function taskBlocks(body) {
+  const blocks=[]
+  for(const group of taskGroups(body)){
+    let rows=[]
+    const flush=()=>{
+      if(rows.length){
+        const setting=blockSetting(body,rows[0].start)
+        blocks.push({group,rows,start:rows[0].start,end:rows.at(-1).end,mode:setting?.mode||'inherit',setting})
+      }
+      rows=[]
+    }
+    for(const row of group.rows){
+      if(row.marker===null){flush();continue}
+      if(rows.length && (body.slice(rows.at(-1).end,row.start).match(/\n/g)||[]).length>1)flush()
+      rows.push(row)
+    }
+    flush()
+  }
+  return blocks
+}
+
+function taskShape(body){
+  const rows=[]
+  function walk(node,depth){
+    if(node.type==='blockquote'||node.type==='code'||node.type==='html')return
+    if(node.type==='list')depth++
+    if(node.type==='listItem'&&typeof node.checked==='boolean')rows.push([depth,node.checked,title(node.children[0]).trim()])
+    node.children?.forEach(child=>walk(child,depth))
+  }
+  walk(tree(body),0)
+  return JSON.stringify(rows)
+}
+
+// Store the override as a portable Markdown comment immediately before the
+// block. Verify the task hierarchy and contents after parsing the change.
+export function setBlockSort(body,marker,mode){
+  if(!['inherit','on','off'].includes(mode))return null
+  const block=taskBlocks(body).find(b=>b.rows.some(row=>row.marker===marker))
+  if(!block||block.mode===mode)return null
+  const from=block.setting?.from??block.start,to=block.setting?.to??block.start
+  const indent=body.slice(block.rows[0].start,block.rows[0].at)
+  const newline=body.includes('\r\n')?'\r\n':'\n'
+  const insert=mode==='inherit'?'':indent+'<!-- harness-sessions:task-sort='+mode+' -->'+newline
+  const next=body.slice(0,from)+insert+body.slice(to)
+  if(taskShape(body)!==taskShape(next))return null
+  const expectedMarker=block.rows[0].marker+insert.length-(to-from)
+  const updated=taskBlocks(next).find(b=>b.rows[0].marker===expectedMarker)
+  if(!updated||updated.mode!==mode||updated.rows.length!==block.rows.length)return null
+  return {from,to,insert,body:next,marker:expectedMarker,mode}
 }
 
 // Reparse the replacement and compare item subtrees so moving a task cannot
@@ -104,20 +163,20 @@ export function moveTask(body,source,target,side) {
   return reorderGroup(body,group,order,destination)
 }
 
-// Toggle and optionally stably partition tasks in this list only. Non-task
-// list items keep their own slots, and other lists and nested levels stay put.
+// Toggle and optionally stably partition this contiguous block only.
 export function toggleTask(body,pos,autoSort=true) {
   const item=checklist(body).find(row=>row.pos===pos)
   if(!item||!/[ xX]/.test(body[pos]||''))return null
   const unsorted=body.slice(0,pos)+(item.done?' ':'x')+body.slice(pos+1)
   const unchanged={from:pos,to:pos+1,insert:item.done?' ':'x',marker:pos-1,body:unsorted,unsorted,moved:false}
-  if(!autoSort)return unchanged
-  const group=taskGroups(unsorted).find(g=>g.rows.some(row=>row.marker===pos-1))
-  if(!group)return unchanged
-  const indices=group.rows.map((row,i)=>row.marker===null?null:i).filter(Number.isInteger)
+  const block=taskBlocks(unsorted).find(b=>b.rows.some(row=>row.marker===pos-1))
+  const enabled=block?.mode==='on'||(block?.mode!=='off'&&autoSort)
+  if(!enabled||!block||block.rows.length<2)return unchanged
+  const {group,rows}=block
+  const indices=rows.map(row=>group.rows.indexOf(row))
   const sorted=[...indices.filter(i=>!group.rows[i].checked),...indices.filter(i=>group.rows[i].checked)]
-  let next=0
-  const order=group.rows.map((row,i)=>row.marker===null?i:sorted[next++])
+  const order=group.rows.map((_,i)=>i)
+  indices.forEach((slot,i)=>{order[slot]=sorted[i]})
   if(order.every((value,i)=>value===i))return unchanged
   const destination=order.indexOf(group.rows.findIndex(row=>row.marker===pos-1))
   const result=reorderGroup(unsorted,group,order,destination)

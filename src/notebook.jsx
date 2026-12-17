@@ -1,8 +1,8 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save} from 'lucide-react'
-import {checklist,normalize,toggleTask} from '../electron/note-markdown.mjs'
+import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
+import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import './notebook.css'
 
@@ -110,12 +110,17 @@ function PreviewImage({src,alt}){
   return <Picture session={session} src={src} alt={alt}/>
 }
 function PreviewItem({node,children}){
-  const {items,toggle,markers}=React.useContext(PreviewContext)
+  const {items,toggle,markers,blocks,changeBlock,autoSort}=React.useContext(PreviewContext)
   const task=items.find(t=>t.start===node.position?.start.offset)
   const sortable=task&&markers.has(task.pos-1)
-  return <li className={task?(sortable?'note-task note-sortable':'note-task'):''} data-task={task?.pos} data-done={task?.done}>
+  const block=task&&blocks.get(task.pos-1)
+  return <li className={task?'note-task'+(sortable?' note-sortable':'')+(block?' note-block-start':''):''} data-task={task?.pos} data-done={task?.done}>
     {sortable&&<button type="button" className="note-task-grip" draggable data-note-task={task.pos-1}
       title="拖动排序，或按上下方向键移动" aria-label={'调整任务顺序：'+(task.label||'待办')+'。按上下方向键移动'}><GripVertical size={14}/></button>}
+    {block&&<span className={'note-block-mode'+(block.mode==='inherit'?'':' customized')} title={'待办块自动排序：'+(block.mode==='inherit'?'跟随全局（'+(autoSort?'开启':'关闭')+'）':block.mode==='on'?'开启':'关闭')}><SlidersHorizontal size={14}/>
+      <select aria-label={'待办块排序：'+(task.label||'待办')} value={block.mode} onChange={e=>changeBlock(task.pos-1,e.target.value)}>
+        <option value="inherit">跟随全局</option><option value="on">开启</option><option value="off">关闭</option>
+      </select></span>}
     {task&&<input type="checkbox" aria-label={task.label||'待办'} checked={task.done}
       onChange={()=>toggle(task.pos)}/>}
     {children}
@@ -127,6 +132,7 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
   const container=useRef(null),latest=useRef(null)
   latest.current={body,change,onSort}
   const markers=React.useMemo(()=>sortableMarkers(body),[body])
+  const blocks=React.useMemo(()=>new Map(taskBlocks(body).map(block=>[block.rows[0].marker,block])),[body])
   useEffect(()=>installTaskSorting(container.current,{
     read:()=>latest.current.body,
     apply:(result,before)=>{latest.current.onSort(before,result.body);latest.current.change(result.body)}
@@ -137,7 +143,11 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
     if(result.moved)onSort(result.unsorted,result.body)
     change(result.body)
   }
-  return <div ref={container} className="session-markdown note-preview"><PreviewContext.Provider value={{session,items,toggle,jump,markers}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
+  function changeBlock(marker,mode){
+    const result=setBlockSort(body,marker,mode)
+    if(result)change(result.body)
+  }
+  return <div ref={container} className="session-markdown note-preview"><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
 }
 
 export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort}){

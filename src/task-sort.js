@@ -1,7 +1,8 @@
 import {moveTask,taskGroups} from '../electron/note-markdown.mjs'
 
 export function sortableMarkers(body){
-  return new Set(taskGroups(body).flatMap(group=>group.rows.map(row=>row.marker).filter(Number.isInteger)))
+  return new Set(taskGroups(body).filter(group=>group.rows.filter(row=>row.marker!==null).length>1)
+    .flatMap(group=>group.rows.map(row=>row.marker).filter(Number.isInteger)))
 }
 
 // A handle lives inside a Markdown widget (or a rendered list item), so keep
