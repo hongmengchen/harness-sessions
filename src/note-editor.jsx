@@ -18,6 +18,7 @@ import {tableV2Interaction} from '@latentic/live-markdown-core/codemirror/tablev
 import {tableV2Sync} from '@latentic/live-markdown-core/codemirror/tablev2/tableV2Sync'
 import {highlightExtension} from '@latentic/live-markdown-core/codemirror/extensions/highlightExtension'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
+import {toggleTask} from '../electron/note-markdown.mjs'
 
 const localAsset=/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/
 const markerCache=new WeakMap()
@@ -51,7 +52,7 @@ class NoteImage extends WidgetType {
 }
 
 class NoteTask extends WidgetType {
-  constructor(from,checked,label,canSort){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort}
+  constructor(from,checked,label,canSort,autoSort){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort}
   eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort}
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
@@ -70,9 +71,13 @@ class NoteTask extends WidgetType {
     input.addEventListener('click',event=>{
       event.stopPropagation()
       const marker=view.state.sliceDoc(this.from,this.from+3)
-      if(/^\[[ xX]\]$/.test(marker))view.dispatch({
-        changes:{from:this.from,to:this.from+3,insert:this.checked?'[ ]':'[x]'},userEvent:'input.format.task'
-      })
+      if(!/^\[[ xX]\]$/.test(marker))return
+      const result=toggleTask(view.state.doc.toString(),this.from+1,this.autoSort())
+      if(!result)return
+      const focused=document.activeElement===input
+      view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},
+        ...(result.moved?{selection:{anchor:result.marker+3}}:{}),userEvent:'input.format.task',annotations:isolateHistory.of('full')})
+      if(focused)requestAnimationFrame(()=>view.dom.querySelector('[data-note-task-item="'+result.marker+'"] .cm-task-checkbox')?.focus({preventScroll:true}))
     })
     wrapper.append(input)
     return wrapper
@@ -80,7 +85,7 @@ class NoteTask extends WidgetType {
   ignoreEvent(){return false}
 }
 
-function liveExtensions(load,table){
+function liveExtensions(load,table,autoSort){
   // Keep the table surface so an in-progress cell can be committed on save.
   const tables={name:'session-note-tables',version:'1',extensions:[
     tableField,EditorView.atomicRanges.of(view=>view.state.field(tableField)),
@@ -107,7 +112,7 @@ function liveExtensions(load,table){
         const line=ctx.state.doc.lineAt(ctx.to)
         const label=ctx.state.sliceDoc(ctx.to,line.to).trim().slice(0,240)
         const spaceFollows=ctx.state.doc.sliceString(ctx.to,ctx.to+1)===' '
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from))}),
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort)}),
           ...(spaceFollows?{atomicTo:ctx.to+1}:{})}
       },
       Image:ctx=>{
@@ -131,10 +136,10 @@ function syncDocument(view, next){
   view.dispatch({changes:{from,to:oldEnd,insert:next.slice(from,newEnd)},annotations:Transaction.addToHistory.of(false)})
 }
 
-export function NoteEditor({value,readValue,mode,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset,editorRef}){
+export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset,editorRef}){
   const parent=useRef(null)
   const latest=useRef({})
-  latest.current={readValue,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset}
+  latest.current={readValue,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset}
   const modes=useRef(new Compartment())
   const viewRef=useRef(null)
   const table=useRef(null)
@@ -142,7 +147,7 @@ export function NoteEditor({value,readValue,mode,onChange,onSave,onBlur,onImage,
   const extensions=useRef(null)
   if(!extensions.current){
     extensions.current={
-      live:liveExtensions(src=>latest.current.loadAsset(src),table.current),
+      live:liveExtensions(src=>latest.current.loadAsset(src),table.current,()=>latest.current.autoSort===true),
       source:[markdown({base:markdownLanguage}),keymap.of([...defaultKeymap,...historyKeymap])]
     }
   }

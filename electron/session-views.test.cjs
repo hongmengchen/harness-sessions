@@ -36,3 +36,28 @@ test('list view and transcript mode persist independently and preserve unknown p
   assert.deepEqual(events,[['list-view','recent'],['mode',true]])
   assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{keep:123,listView:'recent',finalOnly:true})
 })
+
+test('notebook auto-sort is shared, persists and applies to cross-session toggles',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-note-pref-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const methods={},events=[]
+  const start=()=>require('./backend.cjs').start({dir,handle:(key,fn)=>methods[key]=(...args)=>fn(null,...args),emit:(...args)=>events.push(args)})
+  await start()
+  assert.equal(await methods['note-auto-sort'](),true)
+  const session={provider:'codex',id:'sample',title:'示例'}
+  const blank=await methods.notebook('get',session)
+  let note=await methods.notebook('save',session,{revision:blank.revision,body:'- [ ] 甲\n- [ ] 乙\n- [x] 丙\n'})
+  note=await methods.notebook('toggle',session,{revision:note.revision,pos:note.items[0].pos})
+  assert.equal(note.body,'- [ ] 乙\n- [x] 甲\n- [x] 丙\n')
+  await methods['note-auto-sort'](false)
+  note=await methods.notebook('toggle',session,{revision:note.revision,pos:note.items[0].pos})
+  assert.equal(note.body,'- [x] 乙\n- [x] 甲\n- [x] 丙\n')
+  await start()
+  assert.equal(await methods['note-auto-sort'](),false)
+  await methods['note-auto-sort'](true)
+  assert.equal((await methods.notebook('get',session)).body,note.body,'changing the setting must not rewrite notes')
+  note=await methods.notebook('toggle',session,{revision:note.revision,pos:note.items[1].pos})
+  assert.equal(note.body,'- [ ] 甲\n- [x] 乙\n- [x] 丙\n')
+  assert.deepEqual(events.filter(x=>x[0]==='note-auto-sort'),[['note-auto-sort',false],['note-auto-sort',true]])
+})

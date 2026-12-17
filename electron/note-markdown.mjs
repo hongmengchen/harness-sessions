@@ -60,19 +60,10 @@ export function taskGroups(body) {
   return groups
 }
 
-// Return one atomic replacement, or null for a no-op/unsafe move. Reparse the
-// result and compare item subtrees so continuation text never changes meaning.
-export function moveTask(body,source,target,side) {
-  if(!['before','after'].includes(side))return null
-  const group=taskGroups(body).find(g=>g.rows.some(r=>r.marker===source)&&g.rows.some(r=>r.marker===target))
-  if(!group)return null
-  const rows=group.rows, from=rows.findIndex(r=>r.marker===source), to=rows.findIndex(r=>r.marker===target)
-  let destination=to+(side==='after'?1:0)
-  if(destination===from||destination===from+1)return null
-  const order=rows.map((_,i)=>i)
-  order.splice(from,1)
-  if(from<destination)destination--
-  order.splice(destination,0,from)
+// Reparse the replacement and compare item subtrees so moving a task cannot
+// silently change its continuation text, children or surrounding list.
+function reorderGroup(body,group,order,destination) {
+  const rows=group.rows
   const blocks=rows.map(row=>body.slice(row.start,row.end))
   const gaps=rows.slice(0,-1).map((row,i)=>body.slice(row.end,rows[i+1].start))
   const prefix=block=>/^([ \t]*\d+[.)][ \t]+)/.exec(block)?.[1]
@@ -96,6 +87,41 @@ export function moveTask(body,source,target,side) {
   const check=taskGroups(next).find(g=>g.at===group.at&&g.ordered===group.ordered&&g.rows.length===rows.length)
   if(!check||check.rows.some((row,i)=>row.signature!==rows[order[i]].signature))return null
   return {from:start,to:end,insert,marker:check.rows[destination].marker,body:next}
+}
+
+// Return one atomic replacement, or null for a no-op/unsafe move.
+export function moveTask(body,source,target,side) {
+  if(!['before','after'].includes(side))return null
+  const group=taskGroups(body).find(g=>g.rows.some(r=>r.marker===source)&&g.rows.some(r=>r.marker===target))
+  if(!group)return null
+  const rows=group.rows, from=rows.findIndex(r=>r.marker===source), to=rows.findIndex(r=>r.marker===target)
+  let destination=to+(side==='after'?1:0)
+  if(destination===from||destination===from+1)return null
+  const order=rows.map((_,i)=>i)
+  order.splice(from,1)
+  if(from<destination)destination--
+  order.splice(destination,0,from)
+  return reorderGroup(body,group,order,destination)
+}
+
+// Toggle and optionally stably partition tasks in this list only. Non-task
+// list items keep their own slots, and other lists and nested levels stay put.
+export function toggleTask(body,pos,autoSort=true) {
+  const item=checklist(body).find(row=>row.pos===pos)
+  if(!item||!/[ xX]/.test(body[pos]||''))return null
+  const unsorted=body.slice(0,pos)+(item.done?' ':'x')+body.slice(pos+1)
+  const unchanged={from:pos,to:pos+1,insert:item.done?' ':'x',marker:pos-1,body:unsorted,unsorted,moved:false}
+  if(!autoSort)return unchanged
+  const group=taskGroups(unsorted).find(g=>g.rows.some(row=>row.marker===pos-1))
+  if(!group)return unchanged
+  const indices=group.rows.map((row,i)=>row.marker===null?null:i).filter(Number.isInteger)
+  const sorted=[...indices.filter(i=>!group.rows[i].checked),...indices.filter(i=>group.rows[i].checked)]
+  let next=0
+  const order=group.rows.map((row,i)=>row.marker===null?i:sorted[next++])
+  if(order.every((value,i)=>value===i))return unchanged
+  const destination=order.indexOf(group.rows.findIndex(row=>row.marker===pos-1))
+  const result=reorderGroup(unsorted,group,order,destination)
+  return result?{...result,unsorted,moved:true}:{...unchanged,unsafe:true}
 }
 
 export function normalize(body) {

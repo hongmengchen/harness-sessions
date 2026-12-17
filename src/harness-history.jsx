@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
-import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search } from 'lucide-react'
+import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Notebook, Markers, NoteResults, useNotebooks } from './notebook.jsx'
 import { NotebookPen, ListChecks, SquareTerminal, Ellipsis, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
@@ -98,7 +98,7 @@ function AgentHooks({agent}) {
   </div>
 }
 
-function SessionReader({ session, finalOnly, onModeChange, focus, revision }) {
+function SessionReader({ session, finalOnly, onModeChange, focus, revision, autoSort }) {
   const [guide, setGuide] = useState(false)
   const [changing, setChanging] = useState(false)
   const [issue, setIssue] = useState('')
@@ -244,7 +244,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision }) {
       <Transcript key={`${finalOnly}:${transcriptVersion}:${revision}`} excerpt={excerpt} source={source} clearSource={()=>locate(null)} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
     </Suspense>}
   </section>
-  <Notebook {...{session,tab,setTab,details,capture,jump}} focus={focus?.key===session.key?focus:null}/>
+  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort}} focus={focus?.key===session.key?focus:null}/>
   </div>
 }
 
@@ -349,10 +349,28 @@ export function HarnessHistory() {
   const [view,setView] = useState('projects')
   const [now,setNow] = useState(Date.now)
   const [visibleCount,setVisibleCount] = useState(60)
+  const [autoSort,setAutoSort]=useState(null)
+  const [settingBusy,setSettingBusy]=useState(false)
+  const [settingError,setSettingError]=useState('')
+  const noteSettings=useRef(null)
   const scroll = useRef(null)
   const positions = useRef({})
   const receivedProject = useRef(false)
   const viewRevision = useRef(0)
+  useEffect(()=>{
+    let active=true,changed=false
+    const off=window.desk.on('note-auto-sort',value=>{changed=true;setAutoSort(value===true)})
+    window.desk.invoke('note-auto-sort').then(value=>{
+      if(active&&!changed)setAutoSort(value===true)
+    }).catch(e=>{if(active){setAutoSort(false);setSettingError(ipcMessage(e))}})
+    return ()=>{active=false;off?.()}
+  },[])
+  async function changeAutoSort(value){
+    setSettingBusy(true);setSettingError('')
+    try{setAutoSort(await window.desk.invoke('note-auto-sort',value))}
+    catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
   function changeView(next) {
     setTodo(false)
     viewRevision.current++
@@ -649,7 +667,17 @@ export function HarnessHistory() {
             <button className="harness-refresh" aria-label={archived ? '返回本机会话' : '已归档'} title={archived ? '返回本机会话' : '已归档'} aria-pressed={archived} onClick={toggleArchive} disabled={busy}>
               {archived ? <ArchiveRestore size={16}/> : <Archive size={16}/>}
             </button>
-            <button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button></div>
+            <button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button>
+            <details className="session-settings" ref={noteSettings} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){noteSettings.current.open=false;noteSettings.current.querySelector('summary')?.focus()}}}>
+              <summary className="harness-refresh" aria-label="会话设置" title="会话设置"><Settings2 size={16}/></summary>
+              <div className="session-settings-panel" role="group" aria-label="笔记设置">
+                <strong>笔记设置</strong>
+                <label><span>待办自动排序<small>勾选后，同一列表的未完成任务排在前面；保留任务层级和各自顺序。</small></span>
+                  <input type="checkbox" role="switch" aria-label="待办自动排序" checked={autoSort===true} disabled={autoSort===null||settingBusy} onChange={e=>changeAutoSort(e.target.checked)}/>
+                </label>
+                {settingError&&<p role="alert">{settingError}</p>}
+              </div>
+            </details></div>
           <label className="session-search"><Search size={15}/><input type="search" aria-label="搜索项目和会话" placeholder="搜索项目、会话或笔记" maxLength={300} value={search} onChange={event => { invalidatePageRequest(); setSearch(event.target.value) }}/></label>
           {scope && <div className="session-scope" role="group" aria-label="项目范围">
             <button aria-pressed={!scoped} onClick={() => setScoped(false)}>全部项目</button>
@@ -703,7 +731,7 @@ export function HarnessHistory() {
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
   </section></Markers.Provider>
 }

@@ -11,7 +11,8 @@ async function git(folder, args) {
 
 exports.start = async ({ handle, dir, emit }) => {
     const fs = require('node:fs/promises')
-    const notes = require('./notebook.cjs').notebook(dir,emit)
+    let settings = {}
+    const notes = require('./notebook.cjs').notebook(dir,emit,()=>settings.noteAutoSort!==false)
     handle('notebook', (_,action,session,data)=>notes(action,session,data))
     handle('session.announced',(_,provider,id,revision)=>notes('announced',{provider,id},{revision}))
     handle('session.reminder', (_,provider,id)=>notes('reminder',{provider,id}))
@@ -22,7 +23,6 @@ exports.start = async ({ handle, dir, emit }) => {
     })
     const file = path.join(dir, 'settings.json')
     mkdirSync(dir, { recursive: true })
-    let settings = {}
     try { settings = JSON.parse(await fs.readFile(file, 'utf8')) }
     catch (err) { if (err.code !== 'ENOENT') throw err }
     async function change(key, value, event) {
@@ -39,6 +39,10 @@ exports.start = async ({ handle, dir, emit }) => {
     handle('list-view', async (_, value) => {
       if (value === 'projects' || value === 'recent') await change('listView',value,'list-view')
       return settings.listView === 'recent' ? 'recent' : 'projects'
+    })
+    handle('note-auto-sort', async (_, value) => {
+      if(typeof value==='boolean' && value!==(settings.noteAutoSort!==false)) await change('noteAutoSort',value,'note-auto-sort')
+      return settings.noteAutoSort!==false
     })
 
     handle('codex-hooks', async (native, action) => {
