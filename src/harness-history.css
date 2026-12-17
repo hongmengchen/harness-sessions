@@ -38,6 +38,20 @@
 .session-reader-controls .session-delete { color: var(--warn); }
 .harness-heading h1 { margin: 0; font-size: 18px; font-weight: 650; }
 .harness-refresh { width: 30px; height: 30px; border-radius: 7px; }
+.session-settings { position: relative; flex: none; }
+.session-settings summary { list-style: none; cursor: pointer; }
+.session-settings summary::-webkit-details-marker { display: none; }
+.session-settings[open] summary { background: var(--line); color: var(--accent); }
+.session-settings-panel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(280px, calc(var(--split, 292px) - 24px), calc(100vw - 24px)); padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); box-shadow: 0 8px 28px #0003; }
+.session-settings-panel>strong { font-size: 13px; }
+.session-settings-panel label { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; font-size: 13px; cursor: pointer; }
+.session-settings-panel label span { flex: 1; min-width: 0; }
+.session-settings-panel small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.5; }
+.session-settings-panel input { appearance: none; flex: none; width: 34px; height: 20px; margin: 3px 0 0; padding: 3px; border: 0; border-radius: 10px; background: var(--muted); cursor: pointer; }
+.session-settings-panel input:checked { background: var(--accent); }
+.session-settings-panel input::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--base); }
+.session-settings-panel input:checked::before { transform: translateX(14px); }
+.session-settings-panel p { color: var(--warn); font-size: 12px; }
 .session-search {
   display: flex;
   align-items: center;
@@ -86,6 +100,10 @@
   .harness-provider .compact-name { display: none; }
   .harness-provider { flex: 1; }
   .harness-provider .agent-logo { width: 18px; height: 18px; }
+}
+@container (max-width: 250px) {
+  .harness-heading h1 { font-size: 14px; gap: 6px; }
+  .harness-heading h1 img { width: 22px; height: 22px; }
 }
 .session-scope { display: flex; gap: 4px; margin: 10px 0 0; }
 .session-scope button, .session-expand { padding: 5px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

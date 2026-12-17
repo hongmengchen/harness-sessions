@@ -56,6 +56,23 @@ test('markdown persistence, source checkboxes, cross-provider isolation and stal
   await call('toggle',session,{revision:done.revision,pos:done.items[0].pos})
   assert.deepEqual(await call('reminder',session),{count:1})
 })
+test('block overrides persist and govern cross-session toggles independently of the global switch',async t=>{
+  const {dir,call}=await fixture(t)
+  const {setBlockSort}=await import('./note-markdown.mjs')
+  const body='- [ ] 甲\n- [ ] 乙\n\n- [ ] 丙\n- [ ] 丁\n'
+  const first=setBlockSort(body,body.indexOf('[ ] 甲'),'off').body
+  const configured=setBlockSort(first,first.indexOf('[ ] 丙'),'on').body
+  const {revision}=await call('get',session)
+  const saved=await call('save',session,{revision,body:configured})
+  const autoOff=notebook(dir,()=>{},()=>false)
+  const second=await autoOff('toggle',session,{revision:saved.revision,pos:saved.items.find(x=>x.label==='丙').pos})
+  assert.match(second.body,/\[ \] 丁\n- \[x\] 丙/)
+  const autoOn=notebook(dir,()=>{},()=>true)
+  const reloaded=await autoOn('get',session)
+  const result=await autoOn('toggle',session,{revision:reloaded.revision,pos:reloaded.items.find(x=>x.label==='甲').pos})
+  assert.match(result.body,/\[x\] 甲\n- \[ \] 乙/)
+  assert.match(result.body,/\[ \] 丁\n- \[x\] 丙/)
+})
 test('plain notes review is tied to saved content and attachments stay local',async t=>{
   const {call}=await fixture(t)
   const base64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='

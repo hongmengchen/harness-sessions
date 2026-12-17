@@ -16,9 +16,10 @@ for(const p of catalog.providers){
  p.projects=catalog.projects.map(proj=>({...proj,id:p.id+':'+proj.id,name:p.id+' '+proj.name}))
 }
 catalog.projects=catalog.providers.flatMap(p=>p.projects)
+let autoSort=true
 const notes=require(path.join(root,'electron/notebook.cjs')).notebook(profile,(name,value)=>{
  for(const w of BrowserWindow.getAllWindows())w.webContents.send('tool:'+name,value)
-})
+},()=>autoSort)
 let reads=0, saves=0, saveDelay=0, externalLocated=false, assetReads=0
 ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
  if(method==='notebook'){
@@ -48,6 +49,13 @@ ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
  }
  if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
+ if(method==='note-auto-sort'){
+  if(typeof agent==='boolean'){
+   autoSort=agent
+   for(const w of BrowserWindow.getAllWindows())w.webContents.send('tool:note-auto-sort',autoSort)
+  }
+  return autoSort
+ }
  if(method==='locate'){
   if(agent==='antigravity'&&id==='antigravity1'){await delay(250);externalLocated=true}
   return catalog.providers.find(p=>p.id===agent)?.sessions.find(s=>s.id===id)
@@ -144,7 +152,7 @@ app.whenReady().then(async()=>{
  }
  await click('[aria-label="Antigravity"]')
  nativeTheme.themeSource='light'
- await js('const input=document.querySelector("input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"工作树");input.dispatchEvent(new Event("input",{bubbles:true}))')
+ await js('const input=document.querySelector(".session-search input");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"工作树");input.dispatchEvent(new Event("input",{bubbles:true}))')
  await wait(text('.session-list-footer')+'?.includes("匹配 1 条")')
  await click('.session-recent button')
  await wait(text('.session-reader-controls')+'?.includes("如何删除")')
@@ -342,6 +350,77 @@ app.whenReady().then(async()=>{
  await press('S',['control'])
  for(let i=0;i<70&&(await notes('get',noteSession)).body!=='写入期间的最新草稿';i++)await delay(50)
  assert.equal((await notes('get',noteSession)).body,'写入期间的最新草稿','save again after an in-flight write')
+ // The same persisted setting controls editor, preview and cross-session toggles.
+ await write('- [ ] 甲\n- [ ] 乙\n- [x] 丙')
+ await wait('document.querySelectorAll(".cm-task-checkbox").length===3')
+ await click('.cm-task-checkbox[aria-label="完成 甲"]')
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [ ] 乙\n- [x] 甲\n- [x] 丙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [ ] 乙\n- [x] 甲\n- [x] 丙','editor sorts a checked item')
+ await js('document.querySelector(".note-editor .cm-content").focus()')
+ await press('Z',['control']);await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [ ] 甲\n- [ ] 乙\n- [x] 丙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [ ] 甲\n- [ ] 乙\n- [x] 丙','editor undo reverses toggle and sort together')
+ await click('.note-tools button:last-child')
+ await wait('!!document.querySelector(".note-preview input[aria-label=甲]")')
+ await click('.note-preview input[aria-label=甲]')
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [ ] 乙\n- [x] 甲\n- [x] 丙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [ ] 乙\n- [x] 甲\n- [x] 丙','preview sorts a checked item')
+ await click('[title="撤销最近一次排序"]')
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [x] 甲\n- [ ] 乙\n- [x] 丙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [x] 甲\n- [ ] 乙\n- [x] 丙','preview undo keeps the completed status')
+ await js('document.documentElement.style.setProperty("--split","215px")')
+ await click('[aria-label="会话设置"]')
+ await wait('!!document.querySelector("[aria-label=待办自动排序]:checked")')
+ assert.ok(await js(`(()=>{const r=document.querySelector('.session-settings-panel').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()`),'settings stay visible in a narrow sidebar')
+ await click('[aria-label="待办自动排序"]')
+ assert.equal(autoSort,false)
+ await click('[aria-label="会话设置"]')
+ await click('.note-preview input[aria-label=丙]')
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [x] 甲\n- [ ] 乙\n- [ ] 丙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [x] 甲\n- [ ] 乙\n- [ ] 丙','disabled setting keeps the order')
+ await click('[aria-label="会话设置"]')
+ await click('[aria-label="待办自动排序"]')
+ assert.equal(autoSort,true)
+ await click('[aria-label="会话设置"]')
+ await js('document.documentElement.style.setProperty("--split","292px")')
+ await js(`(()=>{const el=document.querySelector('.session-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'');el.dispatchEvent(new Event('input',{bubbles:true}))})()`)
+ await click('.todo-toggle')
+ await wait(`!!document.querySelector('.note-results input[aria-label="完成 乙"]')`)
+ await click('.note-results input[aria-label="完成 乙"]')
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!=='- [ ] 丙\n- [x] 甲\n- [x] 乙';i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,'- [ ] 丙\n- [x] 甲\n- [x] 乙','cross-session toggle shares the setting')
+ await click('.todo-toggle')
+ await click('.note-tools button:last-child')
+ await wait('!!document.querySelector(".note-editor .cm-content")')
+ // Block overrides remain with Markdown and work in both editor and preview.
+ await write('- [ ] 甲\n- [ ] 乙\n\n- [ ] 丙\n- [ ] 丁')
+ await wait(`!!document.querySelector('.note-editor select[aria-label="待办块排序：甲"]')`)
+ await js(`(()=>{const el=document.querySelector('.note-editor select[aria-label="待办块排序：甲"]');el.value='off';el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+ await wait(`!!document.querySelector('.note-editor select[aria-label="待办块排序：丙"]')`)
+ await js(`(()=>{const el=document.querySelector('.note-editor select[aria-label="待办块排序：丙"]');el.value='on';el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ const overrides=(await notes('get',noteSession)).body
+ assert.match(overrides,/<!-- harness-sessions:task-sort=off -->\n- \[ \] 甲/)
+ assert.match(overrides,/<!-- harness-sessions:task-sort=on -->\n- \[ \] 丙/)
+ await click('.cm-task-checkbox[aria-label="完成 甲"]')
+ await wait(`document.querySelector('.cm-task-checkbox[aria-label="取消完成 甲"]')`)
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ assert.match((await notes('get',noteSession)).body,/\[x\] 甲\n- \[ \] 乙/,'block off overrides global on')
+ await click('[aria-label="会话设置"]');await click('[aria-label="待办自动排序"]');await click('[aria-label="会话设置"]')
+ await click('.cm-task-checkbox[aria-label="完成 丙"]')
+ await wait(`document.querySelector('.cm-task-checkbox[aria-label="取消完成 丙"]')`)
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ assert.match((await notes('get',noteSession)).body,/\[ \] 丁\n- \[x\] 丙/,'block on overrides global off')
+ await click('.note-tools button:last-child')
+ await wait(`!!document.querySelector('.note-preview select[aria-label="待办块排序：甲"]')`)
+ assert.equal(await js(`document.querySelector('.note-preview select[aria-label="待办块排序：甲"]').value`),'off')
+ assert.equal(await js(`document.querySelector('.note-preview select[aria-label="待办块排序：丁"]').value`),'on')
+ await js(`(()=>{const el=document.querySelector('.note-preview select[aria-label="待办块排序：甲"]');el.value='inherit';el.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+ await wait(text('.notebook footer')+'?.includes("已保存")')
+ assert.doesNotMatch((await notes('get',noteSession)).body,/task-sort=off/,'preview can restore inherit')
+ await click('[aria-label="会话设置"]');await click('[aria-label="待办自动排序"]');await click('[aria-label="会话设置"]')
+ await click('.note-tools button:last-child')
+ await wait('!!document.querySelector(".note-editor .cm-content")')
  const previous=await notes('get',noteSession)
  await write('本窗口保留的草稿')
  await notes('save',noteSession,{revision:previous.revision,body:'另一个窗口的更新'})

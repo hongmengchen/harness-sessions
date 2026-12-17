@@ -46,7 +46,7 @@ function validImage(bytes,ext) {
     (ext!=='webp'||bytes.toString('ascii',8,12)==='WEBP')
 }
 
-exports.notebook = function notebook(dir,emit=()=>{}) {
+exports.notebook = function notebook(dir,emit=()=>{},autoSort=()=>true) {
   const root=path.join(dir,'notes')
   const cache=new Map()
   async function location(session,create=false) {
@@ -149,7 +149,10 @@ exports.notebook = function notebook(dir,emit=()=>{}) {
       if(action==='toggle'){
         const item=note.items.find(t=>t.pos===data.pos)
         if(!item)throw Error('待办已变化，请刷新')
-        body=body.slice(0,item.pos)+(item.done?' ':'x')+body.slice(item.pos+1)
+        const {toggleTask}=await import('./note-markdown.mjs')
+        const result=toggleTask(body,item.pos,autoSort())
+        if(!result)throw Error('待办已变化，请刷新')
+        body=result.body
       }
       if(action==='save')body=data.body
       if(typeof body!=='string'||Buffer.byteLength(body)>limit)throw Error('单篇笔记不能超过 1 MB')
