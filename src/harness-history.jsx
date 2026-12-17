@@ -384,11 +384,13 @@ export function HarnessHistory() {
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
   const pendingJump = useRef(null)
+  const navigation = useRef(0)
   useEffect(()=>{
     const onProject=({project,agent,id,initial,fromTray,fromPet,focusNote:requested})=>{
     setTodo(false)
     setFallback(null)
     focusNote(requested?{key:agent+':'+id}:null)
+    const request=++navigation.current
     pendingJump.current=null
     invalidatePageRequest()
     setError('')
@@ -399,19 +401,25 @@ export function HarnessHistory() {
     receivedProject.current = true
     setSearch('')
     setProvider(agent || '')
-    setSelectedKey(id ? agent + ':' + id : '')
     if(fromPet && id && agent) {
       // Re-open even the currently selected session at its newest turn.
+      setSelectedKey(agent + ':' + id)
       pendingJump.current={agent,id}
       setOpened({})
       return refresh()
     }
-    if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
-    if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
+    if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id)){setSelectedKey(agent+':'+id);return}
+    setSelectedKey('')
+    if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>{
+      if(request!==navigation.current)return
+      if(!session || session.id!==id)throw Error('找不到对应的本地会话')
+      setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))
+      setSelectedKey(agent+':'+id)
+    }).catch(e=>{if(request===navigation.current)setError(e.message)})
     }
     const offProject=window.desk?.on('project',onProject)
     const offExternal=window.desk?.on('external-session',onProject)
-    return ()=>{offProject?.();offExternal?.()}
+    return ()=>{navigation.current++;offProject?.();offExternal?.()}
   },[])
   const [selectedKey, setSelectedKey] = useState('')
   const [finalOnly, setFinalOnly] = useState(true)
@@ -424,12 +432,13 @@ export function HarnessHistory() {
   const notes=useNotebooks(query)
   const matchingNotes=notes.rows.filter(row=>(!provider||provider===row.provider)&&(!scoped||workspaceKey(scope)===workspaceKey(row.workspace)))
   function openNote(row,pos){
+    const request=++navigation.current
     const key=row.provider+':'+row.id
     pendingJump.current=null
     setFallback({...row,key,providerName:row.provider,summaryOnly:true,orphan:true,canResume:false})
     if(!sessions.some(s=>s.key===key)){
       window.desk.invoke('locate',row.provider,row.id).then(found=>{
-        if(found?.id===row.id)setFallback(prev=>prev?.key===key?{...found,key,provider:row.provider,providerName:row.provider}:prev)
+        if(request===navigation.current && found?.id===row.id)setFallback(prev=>prev?.key===key?{...found,key,provider:row.provider,providerName:row.provider}:prev)
       }).catch(()=>{}) // The note remains available even after the source was deleted.
     }
     setSelectedKey(key)
@@ -575,6 +584,7 @@ export function HarnessHistory() {
 
   function toggleArchive() {
     setTodo(false);setFallback(null)
+    navigation.current++
     pendingJump.current=null
     setArchived(!archived)
     if (provider === 'antigravity') setProvider('')
@@ -588,6 +598,7 @@ export function HarnessHistory() {
 
   function chooseProvider(id) {
     setFallback(null)
+    navigation.current++
     pendingJump.current=null
     if (id === provider && !scoped && !search) return
     if (!busy && Date.now() - lastListed.current > 12000) refresh()
@@ -616,6 +627,7 @@ export function HarnessHistory() {
 
   function selectSession(key) {
     setFallback(null);focusNote(null)
+    navigation.current++
     pendingJump.current=null
     setSelectedKey(key)
     setNotice('')
