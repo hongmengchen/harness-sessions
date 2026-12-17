@@ -297,17 +297,70 @@ function projectGroups(projects, sessions, grouped) {
   return [...groups.values()].sort((a,b)=>Number(b.id==='pinned')-Number(a.id==='pinned'))
 }
 
+function sideTree(sessions) {
+  const rows = new Map(sessions.map(s => [s.key,s]))
+  const children = new Map(), roots = []
+  for (const session of sessions) {
+    const parent = session.parentId && session.provider + ':' + session.parentId
+    const visited = new Set([session.key])
+    let cursor = parent, cyclic = false
+    while (cursor && rows.has(cursor)) {
+      if (visited.has(cursor)) { cyclic = true; break }
+      visited.add(cursor)
+      const next = rows.get(cursor)
+      cursor = next.parentId && next.provider+':'+next.parentId
+    }
+    const owner = !cyclic && parent && rows.has(parent) ? parent : null
+    if (!owner) roots.push(session)
+    else { if (!children.has(owner)) children.set(owner, []); children.get(owner).push(session) }
+  }
+  return { roots, children }
+}
+
+function selectedRoot(selected, sessions) {
+  if (!selected) return ''
+  const rows = new Map(sessions.map(session=>[session.key,session]))
+  const seen = new Set()
+  let row = rows.get(selected.key)
+  if (!row) return selected.key
+  while (row.parentId) {
+    if (seen.has(row.key)) return selected.key
+    seen.add(row.key)
+    const parent = rows.get(row.provider+':'+row.parentId)
+    if (!parent) break
+    row = parent
+  }
+  return row.key
+}
+
+function SessionTree({ session, childrenById, selected, selectSession, project, ancestors = [] }) {
+  const children = (childrenById.get(session.key) || []).filter(child => !ancestors.includes(child.key))
+  const [open, setOpen] = useState(true)
+  useEffect(()=>{if(children.some(child=>child.key===selected?.key))setOpen(true)},[selected?.key])
+  return <div className="session-tree">
+    <div className="session-tree-line">
+      {children.length > 0 && <button className="session-tree-toggle" aria-label={(open ? '折叠' : '展开')+'侧边聊天：'+session.title}
+        aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}</button>}
+      <SessionRow session={session} selected={selected} selectSession={selectSession} project={project}/>
+    </div>
+    {open && children.length > 0 && <div className="session-children" aria-label="侧边聊天">{children.map(child =>
+      <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession} ancestors={[...ancestors,session.key]}/>)}</div>}
+  </div>
+}
+
 function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
   const [limit, setLimit] = useState(5)
-  const visible = Math.max(limit, selected ? group.sessions.findIndex(s => s.key === selected.key) + 1 : 0)
+  const tree = sideTree(group.sessions)
+  const selectedKey = selectedRoot(selected, group.sessions)
+  const visible = Math.max(limit, selectedKey ? tree.roots.findIndex(s => s.key === selectedKey) + 1 : 0)
   return <div className="session-group">
     <button className="session-project" aria-expanded={expanded} onClick={toggle} title={group.roots.join('\n') || group.name}>
       {expanded ? <ChevronDown size={14}/> : <ChevronRight size={14}/>}
       {expanded ? <FolderOpen size={16}/> : <Folder size={16}/>}
       <strong>{group.name}</strong><small>{group.sessions.length}</small>
     </button>
-    {expanded && (group.sessions.length ? group.sessions.slice(0, visible).map(session => <SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession}/>) : <p className="session-group-empty">暂无本地会话</p>)}
-    {expanded && group.sessions.length > visible && <button className="session-expand" onClick={() => setLimit(visible + 25)}>展开更多 · 还有 {group.sessions.length - visible} 条</button>}
+    {expanded && (tree.roots.length ? tree.roots.slice(0, visible).map(session => <SessionTree key={session.key} session={session} childrenById={tree.children} selected={selected} selectSession={selectSession}/>) : <p className="session-group-empty">暂无本地会话</p>)}
+    {expanded && tree.roots.length > visible && <button className="session-expand" onClick={() => setLimit(visible + 25)}>展开更多 · 还有 {tree.roots.length - visible} 条</button>}
   </div>
 }
 
@@ -325,13 +378,14 @@ function SessionRow({ session, selected, selectSession, project }) {
   const marker=React.useContext(Markers)[session.key]
   const now = React.useContext(TimeContext)
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
-  const info = [session.providerName, time, session.archived && '已归档'].filter(Boolean).join(' · ')
+  const info = [session.providerName, session.parentId && '侧边聊天', time, session.archived && '已归档'].filter(Boolean).join(' · ')
   return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
     {marker!=null&&(marker?<b className="task-count">{marker}</b>:<NotebookPen size={13} aria-label="有笔记"/>)}
     {session.hook?.live === 'waiting' && <CirclePause size={14} color="var(--gold)" aria-label="等待审批或回复"/>}
     {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
+    {session.parentId && <small className="session-side-label">侧聊</small>}
     {session.summaryOnly && <small>摘要</small>}
     {session.archived && <Archive size={13} aria-label="已归档"/>}
     <time title={time || '更新时间未知'} dateTime={time ? new Date(session.updatedAt).toISOString() : undefined}>
@@ -588,21 +642,31 @@ export function HarnessHistory() {
     }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot) || s.roots?.some(inScope))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects])
-  const groups = projectGroups(projects, sessions, view==='projects').flatMap(group => {
+  const parents = new Map(sessions.map(s => [s.key,s]))
+  const groupedSessions = sessions.map(session => {
+    const parent = session.parentId && parents.get(session.provider+':'+session.parentId)
+    return parent ? {...session,projectId:parent.projectId,groupId:parent.groupId,pin:parent.pin} : session
+  })
+  const groups = projectGroups(projects, groupedSessions, view==='projects').flatMap(group => {
     if (!group.sessions.length && (archived || !provider || scoped || view!=='projects')) return []
     if (!query) return [group]
     if ([group.name, ...group.roots].some(text => text.toLocaleLowerCase().includes(query))) return [group]
     const matches = group.sessions.filter(session => [session.title, session.workspace, ...(session.roots || [])].some(text => text.toLocaleLowerCase().includes(query)))
-    return matches.length ? [{ ...group, sessions: matches }] : []
+    const ids = new Set(matches.map(session=>session.key))
+    for (const session of matches) if (session.parentId) ids.add(session.provider+':'+session.parentId)
+    return matches.length ? [{ ...group, sessions: group.sessions.filter(session=>ids.has(session.key)) }] : []
   })
   const namedGroups = groups.filter(group => group.named)
   const directoryGroups = groups.filter(group => !group.named)
   const shown = groups.flatMap(group => group.sessions)
   const selected = sessions.find(session => session.key === selectedKey) || (fallback?.key===selectedKey?fallback:null)
   const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
-  const timeline = view === 'recent' ? groups.flatMap(g=>g.sessions.map(session=>({session,project:g.name})))
-    .sort((a,b)=>(b.session.updatedAt || 0)-(a.session.updatedAt || 0)) : []
-  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selected.key)+1 : 0)
+  const timelineTree = sideTree(shown)
+  const groupNames = new Map(groups.flatMap(group=>group.sessions.map(session=>[session.key,group.name])))
+  const timeline = view === 'recent' ? timelineTree.roots.map(session=>({session,project:groupNames.get(session.key),
+    stamp:(timelineTree.children.get(session.key)||[]).reduce((latest,child)=>Math.max(latest,child.updatedAt||0),session.updatedAt||0)}))
+    .sort((a,b)=>b.stamp-a.stamp) : []
+  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selectedRoot(selected,shown))+1 : 0)
   const recent = shown.filter(session=>!session.archived).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,3)
   const paged = query ? currentSearch?.results || [] : matchingProviders
   const remaining = paged.filter(entry => entry.status === 'ready' && (entry.cursor != null || entry.retrySearch))
@@ -684,7 +748,7 @@ export function HarnessHistory() {
 
   function renderGroup(group) {
     const id = query ? `search:${group.id}` : group.id
-    const expanded = opened[id] ?? (group.sessions.includes(selected) || !!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
+    const expanded = opened[id] ?? (group.sessions.some(s=>s.key===selected?.key) || !!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
     return <SessionGroup key={id} group={group} expanded={expanded} selected={selected} selectSession={selectSession}
       toggle={() => setOpened(previous => ({ ...previous, [id]: !expanded }))}/>
   }
@@ -739,13 +803,13 @@ export function HarnessHistory() {
           {!todo&&<>
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
           {view==='recent' && timeline.length>0 && <section className="session-recent" aria-label="最近更新的会话">
-            {timeline.slice(0,end).map(({session,project})=><SessionRow key={session.key} session={session} project={project} selected={selected} selectSession={selectSession}/>)}
+            {timeline.slice(0,end).map(({session,project})=><SessionTree key={session.key} session={session} project={project} childrenById={timelineTree.children} selected={selected} selectSession={selectSession}/>)}
             {timeline.length>end && <button className="session-expand" onClick={()=>setVisibleCount(end+60)}>展开更多 · 还有 {timeline.length-end} 条</button>}
           </section>}
           {searching && <p className="session-empty" role="status">正在搜索会话…</p>}
           {!groups.length && !(query&&matchingNotes.length) && !searching && <p className="session-empty" role="status">{busy ? '正在检测 Harness 并读取项目…' : query ? (remaining.length ? '当前范围暂无匹配。' : '没有匹配的项目或会话。') : '暂无会话。'}</p>}
           {view==='projects' && namedGroups.length > 0 && <section className="session-projects" aria-label="项目">{namedGroups.map(renderGroup)}</section>}
-          {view==='projects' && directoryGroups.length > 0 && <details key={query ? 'search-directories' : 'directories'} className="session-directories" open={!!query || !namedGroups.length || directoryGroups.some(g=>g.sessions.includes(selected))}>
+          {view==='projects' && directoryGroups.length > 0 && <details key={query ? 'search-directories' : 'directories'} className="session-directories" open={!!query || !namedGroups.length || directoryGroups.some(g=>g.sessions.some(s=>s.key===selected?.key))}>
             <summary>其他工作目录 <small>{directoryGroups.length}</small></summary>
             {directoryGroups.map(renderGroup)}
           </details>}

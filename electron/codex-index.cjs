@@ -21,11 +21,16 @@ function snapshot(home) {
     const section = hasSections ? 'thread_section_id AS sectionId, section_position AS sectionPosition,' : ''
     const pinned = columns.has('is_pinned') ? 'is_pinned AS pinned,' : ''
     const created = columns.has('created_at_ms') ? 'created_at_ms' : 'NULL'
+    const attached = columns.has('attached_thread_parent_id') ? 'attached_thread_parent_id' : 'NULL'
     const threads = db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
-      ${section} ${pinned} name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
+      ${section} ${pinned} ${attached} AS attachedToThreadId, name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
       FROM threads WHERE archived=0 AND source IN ('cli','vscode','exec','appServer','app_server','unknown')
-      AND attached_thread_parent_id IS NULL ORDER BY stamp DESC,id`).all()
-    return { projects, threads, sections }
+      ORDER BY stamp DESC,id`).all()
+    const archivedAttached = columns.has('attached_thread_parent_id') ? db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
+      ${section} ${pinned} ${attached} AS attachedToThreadId, name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
+      FROM threads WHERE archived=1 AND attached_thread_parent_id IS NOT NULL
+      AND source IN ('cli','vscode','exec','appServer','app_server','unknown') ORDER BY stamp DESC,id`).all() : []
+    return { projects, threads, archivedAttached, sections }
   } finally {
     db.close()
   }
@@ -48,18 +53,18 @@ async function mainRoot(home, cwd) {
 }
 
 async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))) {
-  const { projects, threads, sections } = snapshot(home)
+  const { projects, threads, archivedAttached, sections } = snapshot(home)
   if (!threads.length && !projects.length) throw Error('Codex index unavailable')
   const events = await recentEvents()
   const roots = new Map()
-  for (const t of threads) {
+  for (const t of [...threads, ...archivedAttached]) {
     t.updatedAt = t.stamp / 1000
     t.hook = events.get(t.id)
     if (t.git_branch) t.gitInfo = { branch: t.git_branch }
     if (!roots.has(t.cwd)) roots.set(t.cwd, mainRoot(home, t.cwd))
   }
-  await Promise.all(threads.map(async t => { t.mainRoot = await roots.get(t.cwd) }))
-  return { projects, threads, sections, indexed: true, cursor: { active: false, archived: null } }
+  await Promise.all([...threads, ...archivedAttached].map(async t => { t.mainRoot = await roots.get(t.cwd) }))
+  return { projects, threads, archivedAttached, sections, indexed: true, cursor: { active: false, archived: null } }
 }
 
 // Codex Stop does not distinguish a failed turn. Query only terminal status
