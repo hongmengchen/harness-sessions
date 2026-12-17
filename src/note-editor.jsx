@@ -19,6 +19,7 @@ import {tableV2Sync} from '@latentic/live-markdown-core/codemirror/tablev2/table
 import {highlightExtension} from '@latentic/live-markdown-core/codemirror/extensions/highlightExtension'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
+import {captureTaskMotion} from './note-motion.js'
 
 const localAsset=/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/
 const markerCache=new WeakMap()
@@ -30,7 +31,7 @@ function sortable(state,marker){
 }
 function blockAt(state,marker){
   let blocks=blockCache.get(state.doc)
-  if(!blocks){blocks=new Map(taskBlocks(state.doc.toString()).map(block=>[block.rows[0].marker,block]));blockCache.set(state.doc,blocks)}
+  if(!blocks){blocks=new Map(taskBlocks(state.doc.toString()).flatMap(block=>block.rows.map((row,index)=>[row.marker,{block,id:block.rows[0].marker,first:index===0,last:index===block.rows.length-1}])));blockCache.set(state.doc,blocks)}
   return blocks.get(marker)
 }
 
@@ -59,9 +60,10 @@ class NoteImage extends WidgetType {
 
 class NoteTask extends WidgetType {
   constructor(from,checked,label,canSort,autoSort,block){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort;this.block=block}
-  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block===this.block}
+  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block?.block.mode===this.block?.block.mode&&other.block?.id===this.block?.id&&other.block?.first===this.block?.first&&other.block?.last===this.block?.last}
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
+    if(this.block){wrapper.dataset.noteBlockGroup=String(this.block.id);wrapper.dataset.noteBlockFirst=String(this.block.first);wrapper.dataset.noteBlockLast=String(this.block.last)}
     if(this.canSort){
       const grip=document.createElement('button')
       grip.type='button';grip.draggable=true;grip.className='note-task-grip';grip.dataset.noteTask=String(this.from)
@@ -70,20 +72,22 @@ class NoteTask extends WidgetType {
       grip.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>'
       wrapper.append(grip)
     }
-    if(this.block){
-      const control=document.createElement('span');control.className='note-block-mode'+(this.block==='inherit'?'':' customized');control.dataset.noteBlock=String(this.from)
-      control.title='待办块自动排序：'+(this.block==='inherit'?'跟随全局':this.block==='on'?'开启':'关闭')
-      control.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg>'
+    if(this.block?.first){
+      const mode=this.block.block.mode
+      const control=document.createElement('span');control.className='note-block-mode'+(mode==='inherit'?'':' customized');control.dataset.noteBlock=String(this.from)
+      control.title='待办块自动排序：'+(mode==='inherit'?'跟随全局':mode==='on'?'开启':'关闭')
+      control.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span></span>'
+      control.lastElementChild.textContent=mode==='inherit'?'跟随全局':mode==='on'?'开启':'关闭'
       const select=document.createElement('select')
       select.setAttribute('aria-label','待办块排序：'+(this.label||'待办'))
       select.title=control.title
       for(const [value,text] of [['inherit','跟随全局'],['on','开启'],['off','关闭']])select.add(new Option(text,value))
-      select.value=this.block
+      select.value=mode
       select.addEventListener('mousedown',event=>event.stopPropagation())
       select.addEventListener('change',event=>{
         event.stopPropagation()
         const result=setBlockSort(view.state.doc.toString(),this.from,select.value)
-        if(!result){select.value=this.block;return}
+        if(!result){select.value=mode;return}
         view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},userEvent:'input.format.task',annotations:isolateHistory.of('full')})
         requestAnimationFrame(()=>view.dom.querySelector('[data-note-block="'+result.marker+'"] select')?.focus({preventScroll:true}))
       })
@@ -99,9 +103,11 @@ class NoteTask extends WidgetType {
       if(!/^\[[ xX]\]$/.test(marker))return
       const result=toggleTask(view.state.doc.toString(),this.from+1,this.autoSort())
       if(!result)return
+      const animate=result.moved?captureTaskMotion(view.dom):()=>{}
       const focused=document.activeElement===input
       view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},
         ...(result.moved?{selection:{anchor:result.marker+3}}:{}),userEvent:'input.format.task',annotations:isolateHistory.of('full')})
+      animate()
       if(focused)requestAnimationFrame(()=>view.dom.querySelector('[data-note-task-item="'+result.marker+'"] .cm-task-checkbox')?.focus({preventScroll:true}))
     })
     wrapper.append(input)
@@ -138,7 +144,7 @@ function liveExtensions(load,table,autoSort){
         const line=ctx.state.doc.lineAt(ctx.to)
         const label=ctx.state.sliceDoc(ctx.to,line.to).trim().slice(0,240)
         const spaceFollows=ctx.state.doc.sliceString(ctx.to,ctx.to+1)===' '
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort,blockAt(ctx.state,ctx.from)?.mode)}),
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort,blockAt(ctx.state,ctx.from))}),
           ...(spaceFollows?{atomicTo:ctx.to+1}:{})}
       },
       Image:ctx=>{
@@ -213,6 +219,25 @@ export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur
       if(keep&&at!==null)table.current.begin(view,at,active.ref,active.caret)
     }
     viewRef.current=view;editorRef.current=view
+    const hover=event=>{
+      let id=event.target.closest?.('[data-note-block-group]')?.dataset.noteBlockGroup
+      if(id===undefined&&event.target.closest?.('.cm-line')){
+        const pos=view.posAtCoords({x:event.clientX,y:event.clientY})
+        if(pos!==null){
+          const blocks=taskBlocks(view.state.doc.toString())
+          const block=blocks.filter(b=>b.rows.some(row=>pos>=row.start&&pos<=row.end)).at(-1)
+          if(block)id=String(block.rows[0].marker)
+        }
+      }
+      for(const widget of view.dom.querySelectorAll('[data-note-block-group]')){
+        const line=widget.closest('.cm-line')
+        line?.classList.toggle('note-block-hover',id!==undefined&&widget.dataset.noteBlockGroup===id)
+        line?.classList.toggle('note-block-first',widget.dataset.noteBlockFirst==='true')
+        line?.classList.toggle('note-block-last',widget.dataset.noteBlockLast==='true')
+      }
+    }
+    const leave=()=>{for(const line of view.dom.querySelectorAll('.note-block-hover'))line.classList.remove('note-block-hover')}
+    view.dom.addEventListener('mouseover',hover);view.dom.addEventListener('mouseleave',leave)
     const disposeSort=installTaskSorting(parent.current,{
       read:()=>view.state.doc.toString(),
       apply:result=>{view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},selection:{anchor:result.marker},userEvent:'input.move',annotations:isolateHistory.of('full')});view.focus()},
@@ -221,7 +246,7 @@ export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur
         return first&&last?{left:base.left,right:base.right,top:first.top,bottom:last.bottom}:base
       }
     })
-    return ()=>{disposeSort();view.commitNoteTable(false);viewRef.current=null;editorRef.current=null;view.destroy()}
+    return ()=>{view.dom.removeEventListener('mouseover',hover);view.dom.removeEventListener('mouseleave',leave);disposeSort();view.commitNoteTable(false);viewRef.current=null;editorRef.current=null;view.destroy()}
   },[])
   useLayoutEffect(()=>{
     const view=viewRef.current

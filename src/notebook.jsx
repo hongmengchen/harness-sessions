@@ -4,6 +4,7 @@ import gfm from 'remark-gfm'
 import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
 import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
+import {captureTaskMotion} from './note-motion.js'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -113,11 +114,11 @@ function PreviewItem({node,children}){
   const {items,toggle,markers,blocks,changeBlock,autoSort}=React.useContext(PreviewContext)
   const task=items.find(t=>t.start===node.position?.start.offset)
   const sortable=task&&markers.has(task.pos-1)
-  const block=task&&blocks.get(task.pos-1)
-  return <li className={task?'note-task'+(sortable?' note-sortable':'')+(block?' note-block-start':''):''} data-task={task?.pos} data-done={task?.done}>
+  const info=task&&blocks.get(task.pos-1),block=info?.first?info.block:null
+  return <li className={task?'note-task'+(sortable?' note-sortable':'')+(block?' note-block-start':'')+(info?.first?' note-block-first':'')+(info?.last?' note-block-last':''):''} data-note-block-group={info?.id} data-task={task?.pos} data-done={task?.done}>
     {sortable&&<button type="button" className="note-task-grip" draggable data-note-task={task.pos-1}
       title="拖动排序，或按上下方向键移动" aria-label={'调整任务顺序：'+(task.label||'待办')+'。按上下方向键移动'}><GripVertical size={14}/></button>}
-    {block&&<span className={'note-block-mode'+(block.mode==='inherit'?'':' customized')} title={'待办块自动排序：'+(block.mode==='inherit'?'跟随全局（'+(autoSort?'开启':'关闭')+'）':block.mode==='on'?'开启':'关闭')}><SlidersHorizontal size={14}/>
+    {block&&<span className={'note-block-mode'+(block.mode==='inherit'?'':' customized')} title={'待办块自动排序：'+(block.mode==='inherit'?'跟随全局（'+(autoSort?'开启':'关闭')+'）':block.mode==='on'?'开启':'关闭')}><SlidersHorizontal size={14}/><span>{block.mode==='inherit'?'跟随全局':block.mode==='on'?'开启':'关闭'}</span>
       <select aria-label={'待办块排序：'+(task.label||'待办')} value={block.mode} onChange={e=>changeBlock(task.pos-1,e.target.value)}>
         <option value="inherit">跟随全局</option><option value="on">开启</option><option value="off">关闭</option>
       </select></span>}
@@ -132,7 +133,7 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
   const container=useRef(null),latest=useRef(null)
   latest.current={body,change,onSort}
   const markers=React.useMemo(()=>sortableMarkers(body),[body])
-  const blocks=React.useMemo(()=>new Map(taskBlocks(body).map(block=>[block.rows[0].marker,block])),[body])
+  const blocks=React.useMemo(()=>new Map(taskBlocks(body).flatMap(block=>block.rows.map((row,index)=>[row.marker,{block,id:block.rows[0].marker,first:index===0,last:index===block.rows.length-1}]))),[body])
   useEffect(()=>installTaskSorting(container.current,{
     read:()=>latest.current.body,
     apply:(result,before)=>{latest.current.onSort(before,result.body);latest.current.change(result.body)}
@@ -140,14 +141,20 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
   function toggle(pos){
     const result=toggleTask(body,pos,autoSort===true)
     if(!result)return
+    const animate=result.moved?captureTaskMotion(container.current):()=>{}
     if(result.moved)onSort(result.unsorted,result.body)
     change(result.body)
+    animate()
   }
   function changeBlock(marker,mode){
     const result=setBlockSort(body,marker,mode)
     if(result)change(result.body)
   }
-  return <div ref={container} className="session-markdown note-preview"><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
+  function hover(event){
+    const id=event.target.closest('[data-note-block-group]')?.dataset.noteBlockGroup
+    for(const row of container.current.querySelectorAll('[data-note-block-group]'))row.classList.toggle('note-block-hover',id!==undefined&&row.dataset.noteBlockGroup===id)
+  }
+  return <div ref={container} className="session-markdown note-preview" onMouseOver={hover} onMouseLeave={()=>{for(const row of container.current.querySelectorAll('.note-block-hover'))row.classList.remove('note-block-hover')}}><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
 }
 
 export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort}){
@@ -162,6 +169,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
   const state=useRef({alive:true,initialized:false,text:'',dirty:false})
   const input=useRef(null),file=useRef(null),panel=useRef(null)
+  const viewScroll=useRef(0)
   const [reload,retry]=useState(0)
   useEffect(()=>rememberSort(null),[key])
   function update(n){
@@ -298,11 +306,21 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   async function review(){
     try{setNote(await call('review',session,{revision:note.revision}))}catch(e){report(reason(e))}
   }
+  function switchView(next,focusEditor=false){
+    const old=edit?input.current?.scrollDOM:panel.current
+    if(old)viewScroll.current=old.scrollTop/Math.max(1,old.scrollHeight-old.clientHeight)
+    flush();editing(next)
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const target=next?input.current?.scrollDOM:panel.current
+      if(target)target.scrollTop=viewScroll.current*Math.max(0,target.scrollHeight-target.clientHeight)
+      if(next&&focusEditor)input.current?.focus()
+    }))
+  }
   return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
     onKeyDownCapture={e=>{
       if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.nativeEvent.isComposing)return
       if(e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();flush()}
-      if(edit&&e.key==='Enter'){e.preventDefault();e.stopPropagation();flush();editing(false)}
+      if(e.key==='Enter'){e.preventDefault();e.stopPropagation();switchView(!edit,!edit)}
     }}
     onKeyDown={e=>{if(e.key==='Escape')setTab('')}}>
     <div className="note-resize" role="separator" aria-label="调整笔记宽度" tabIndex={0} aria-orientation="vertical"
@@ -335,7 +353,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
           {!edit&&lastSort?.after===body&&<button title="撤销最近一次排序" onClick={()=>{change(lastSort.before);rememberSort(null)}}>撤销排序</button>}
           <button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>
           {edit&&<button title={source?'切换到实时编辑':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
-          <button onClick={()=>{flush();editing(!edit)}}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读':'编辑'}</button>
+          <button title={edit?'阅读（Ctrl+Enter）':'编辑（Ctrl+Enter）'} onClick={()=>switchView(!edit,!edit)}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读':'编辑'}</button>
         </div>
         {!!items.length&&<progress value={done} max={items.length}/>}
         {edit?<React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开编辑器…</div>}>
@@ -346,7 +364,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
           <div ref={panel} className="note-scroll">{body.trim()?<Preview {...{session,body,items,change,jump,autoSort}} onSort={(before,after)=>rememberSort({before,after})}/>:
             <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}</div>}
         <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
-          {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读</span>:!items.length&&body.trim()&&<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>}
+          {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读</span>:!items.length&&body.trim()?<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>:<span>Ctrl + Enter 编辑</span>}
         </footer>
       </>}
     </>}
