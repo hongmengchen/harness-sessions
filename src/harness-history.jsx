@@ -339,11 +339,11 @@ function SessionTree({ session, childrenById, selected, selectSession, project, 
   useEffect(()=>{if(children.some(child=>child.key===selected?.key))setOpen(true)},[selected?.key])
   return <div className="session-tree">
     <div className="session-tree-line">
-      {children.length > 0 && <button className="session-tree-toggle" aria-label={(open ? '折叠' : '展开')+'侧边聊天：'+session.title}
+      {children.length > 0 && <button className="session-tree-toggle" aria-label={(open ? '折叠' : '展开')+'关联会话：'+session.title}
         aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}</button>}
       <SessionRow session={session} selected={selected} selectSession={selectSession} project={project}/>
     </div>
-    {open && children.length > 0 && <div className="session-children" aria-label="侧边聊天">{children.map(child =>
+    {open && children.length > 0 && <div className="session-children" aria-label="关联会话">{children.map(child =>
       <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession} ancestors={[...ancestors,session.key]}/>)}</div>}
   </div>
 }
@@ -378,14 +378,15 @@ function SessionRow({ session, selected, selectSession, project }) {
   const marker=React.useContext(Markers)[session.key]
   const now = React.useContext(TimeContext)
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
-  const info = [session.providerName, session.parentId && '侧边聊天', time, session.archived && '已归档'].filter(Boolean).join(' · ')
+  const relation = session.parentId ? (session.relationKind==='child' ? '子会话' : '侧边聊天') : ''
+  const info = [session.providerName, relation, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
     {marker!=null&&(marker?<b className="task-count">{marker}</b>:<NotebookPen size={13} aria-label="有笔记"/>)}
     {session.hook?.live === 'waiting' && <CirclePause size={14} color="var(--gold)" aria-label="等待审批或回复"/>}
     {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
-    {session.parentId && <small className="session-side-label">侧聊</small>}
+    {relation && <small className="session-side-label" title={relation}>{session.relationKind==='child'?'子会话':'侧聊'}</small>}
     {session.summaryOnly && <small>摘要</small>}
     {session.archived && <Archive size={13} aria-label="已归档"/>}
     <time title={time || '更新时间未知'} dateTime={time ? new Date(session.updatedAt).toISOString() : undefined}>

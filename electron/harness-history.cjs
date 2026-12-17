@@ -1,6 +1,6 @@
 const { findHarness, listClaudeAgents } = require('./harness-cli.cjs')
 const { codexAction, listCodexArchived, listCodexHistory, listCodexMore, listCodexRecent, readCodexItems, readCodexTurns, readCodexState } = require('./codex-history.cjs')
-const { createProjectIndex, readDesktopProjects, directoryKey, directoryProjects } = require('./harness-projects.cjs')
+const { createProjectIndex, readDesktopProjects, claudeDesktopRelations, directoryKey, directoryProjects } = require('./harness-projects.cjs')
 const { readJsonTail } = require('./harness-pagination.cjs')
 
 const { createAntigravity } = require('./antigravity.cjs')
@@ -19,7 +19,7 @@ function title(name, preview) {
 function codexSession(thread) {
   return {
     id: thread.id,
-    ...(thread.attachedToThreadId && { parentId: thread.attachedToThreadId }),
+    ...(thread.attachedToThreadId && { parentId: thread.attachedToThreadId, relationKind:'side' }),
     title: title(thread.name, thread.preview),
     workspace: thread.cwd || '',
     ...(thread.hook && { hook: thread.hook }),
@@ -205,7 +205,7 @@ function validCodexCursor(cursor) {
 function createHarnessHistory({ detect = findHarness, listCodex = listCodexHistory,
   signal = recentEvent, changeCodex = codexAction, archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
   readTurns = readCodexTurns, codexState = readCodexState, claudeAgents = listClaudeAgents,
-  desktopProjects = readDesktopProjects, claudeHome, git, antigravity = createAntigravity(),
+  desktopProjects = readDesktopProjects, claudeRelations = claudeDesktopRelations, claudeHome, git, antigravity = createAntigravity(),
   codexIndex = listCodex === listCodexHistory ? readIndex : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
   const catalogs = new Map()
   const worktrees = new Map()
@@ -247,7 +247,8 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
           const sdk=await loadClaude()
           const entries=await sdk.listSessions({offset:0})
           if (!cli.version && !entries.length) return {id,name,status:'unavailable',message:cli.error,sessions:[]}
-          const page=directoryProjects(id,entries.map(claudeSession))
+          const relations=await claudeRelations(entries.map(entry=>entry.sessionId)).catch(()=>new Map())
+          const page=directoryProjects(id,entries.map(entry=>({...claudeSession(entry),...relations.get(entry.sessionId)})))
           catalogs.set(id,{cli,sessions:new Map(),complete:true})
           return {id,name,status:'ready',version:cli.version,...page,cursor:null}
         }

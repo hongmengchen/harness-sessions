@@ -295,3 +295,6 @@
 .session-tree-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .session-children { margin-left: 10px; padding-left: 9px; border-left: 1px solid var(--session-line); }
 .session-children .session-row { font-size: 12px; }
+
+.session-side-label { flex: none; color: var(--session-muted); font-size: 10px; white-space: nowrap; }
+@container (max-width: 260px) { .session-list .session-row > .session-side-label { display: inline; } }
