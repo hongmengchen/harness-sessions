@@ -1,7 +1,7 @@
 import React, {useLayoutEffect, useRef} from 'react'
 import {Compartment, EditorState, Prec, Transaction} from '@codemirror/state'
 import {Decoration, EditorView, keymap, placeholder, WidgetType} from '@codemirror/view'
-import {defaultKeymap, history, historyKeymap} from '@codemirror/commands'
+import {defaultKeymap, history, historyKeymap, isolateHistory} from '@codemirror/commands'
 import {markdown, markdownKeymap, markdownLanguage} from '@codemirror/lang-markdown'
 import {editorBaseTheme, markdownDecorationsPlugin, nodeRulesFacet, raw} from '@latentic/live-markdown-core/codemirror/core/index'
 import {fenceAutoCloseKeymap, fenceTypeAutoClose} from '@latentic/live-markdown-core/codemirror/code/fenceAutoClose'
@@ -17,8 +17,15 @@ import {tableV2HoverControls} from '@latentic/live-markdown-core/codemirror/tabl
 import {tableV2Interaction} from '@latentic/live-markdown-core/codemirror/tablev2/tableV2Interaction'
 import {tableV2Sync} from '@latentic/live-markdown-core/codemirror/tablev2/tableV2Sync'
 import {highlightExtension} from '@latentic/live-markdown-core/codemirror/extensions/highlightExtension'
+import {installTaskSorting,sortableMarkers} from './task-sort.js'
 
 const localAsset=/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/
+const markerCache=new WeakMap()
+function sortable(state,marker){
+  let markers=markerCache.get(state.doc)
+  if(!markers){markers=sortableMarkers(state.doc.toString());markerCache.set(state.doc,markers)}
+  return markers.has(marker)
+}
 
 class NoteImage extends WidgetType {
   constructor(src,alt,load){super();this.src=src;this.alt=alt;this.load=load}
@@ -44,9 +51,18 @@ class NoteImage extends WidgetType {
 }
 
 class NoteTask extends WidgetType {
-  constructor(from,checked,label){super();this.from=from;this.checked=checked;this.label=label}
-  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label}
+  constructor(from,checked,label,canSort){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort}
+  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort}
   toDOM(view){
+    const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
+    if(this.canSort){
+      const grip=document.createElement('button')
+      grip.type='button';grip.draggable=true;grip.className='note-task-grip';grip.dataset.noteTask=String(this.from)
+      grip.title='拖动排序，或按上下方向键移动'
+      grip.setAttribute('aria-label','调整任务顺序：'+(this.label||'待办')+'。按上下方向键移动')
+      grip.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>'
+      wrapper.append(grip)
+    }
     const input=document.createElement('input')
     input.type='checkbox';input.className='cm-task-checkbox';input.checked=this.checked
     input.setAttribute('aria-label',(this.checked?'取消完成 ':'完成 ')+(this.label||'待办'))
@@ -58,7 +74,8 @@ class NoteTask extends WidgetType {
         changes:{from:this.from,to:this.from+3,insert:this.checked?'[ ]':'[x]'},userEvent:'input.format.task'
       })
     })
-    return input
+    wrapper.append(input)
+    return wrapper
   }
   ignoreEvent(){return false}
 }
@@ -90,7 +107,7 @@ function liveExtensions(load,table){
         const line=ctx.state.doc.lineAt(ctx.to)
         const label=ctx.state.sliceDoc(ctx.to,line.to).trim().slice(0,240)
         const spaceFollows=ctx.state.doc.sliceString(ctx.to,ctx.to+1)===' '
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label)}),
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from))}),
           ...(spaceFollows?{atomicTo:ctx.to+1}:{})}
       },
       Image:ctx=>{
@@ -165,7 +182,15 @@ export function NoteEditor({value,readValue,mode,onChange,onSave,onBlur,onImage,
       if(keep&&at!==null)table.current.begin(view,at,active.ref,active.caret)
     }
     viewRef.current=view;editorRef.current=view
-    return ()=>{view.commitNoteTable(false);viewRef.current=null;editorRef.current=null;view.destroy()}
+    const disposeSort=installTaskSorting(parent.current,{
+      read:()=>view.state.doc.toString(),
+      apply:result=>{view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},selection:{anchor:result.marker},userEvent:'input.move',annotations:isolateHistory.of('full')});view.focus()},
+      rect:(row,handle,el)=>{
+        const base=el.getBoundingClientRect(),first=view.coordsAtPos(row.at),last=view.coordsAtPos(row.end,-1)
+        return first&&last?{left:base.left,right:base.right,top:first.top,bottom:last.bottom}:base
+      }
+    })
+    return ()=>{disposeSort();view.commitNoteTable(false);viewRef.current=null;editorRef.current=null;view.destroy()}
   },[])
   useLayoutEffect(()=>{
     const view=viewRef.current

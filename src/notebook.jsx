@@ -1,8 +1,9 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, Code2, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save} from 'lucide-react'
+import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save} from 'lucide-react'
 import {checklist,normalize} from '../electron/note-markdown.mjs'
+import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -83,32 +84,54 @@ export function NoteResults({rows,open,toggle,todo,logo}){
 }
 
 function Picture({session,src,alt}){
-  const [url,set]=useState('')
+  const [loaded,set]=useState(null)
+  const valid=typeof src==='string'&&/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src)
+  const current=loaded?.key===session.key&&loaded?.src===src?loaded:null
   useEffect(()=>{
     let live=true
-    if(/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src))
-      call('asset',session,{src}).then(x=>{if(live)set(x)}).catch(()=>{})
+    if(valid)call('asset',session,{src}).then(url=>{if(live)set({key:session.key,src,url})})
+      .catch(()=>{if(live)set({key:session.key,src,error:true})})
     return ()=>{live=false}
   },[src,session.key])
-  return url?<img src={url} alt={alt||'截图'}/>:<span>〔{alt||'图片'} · 仅显示本笔记附件〕</span>
+  if(current?.url)return <img src={current.url} alt={alt||'截图'}/>
+  if(valid&&!current?.error)return <span className="note-image-loading">图片加载中…</span>
+  return <span>〔{alt||'图片'} · {valid?'附件不可用':'仅显示本笔记附件'}〕</span>
 }
 
-function Preview({session,body,items,change,jump}){
-  const components={
-    a:({href,children})=>/^#source-[af]-[0-9a-f]{64}$/.test(href)?
-      <button className="original" onClick={()=>jump(href)}>{children} ↗</button>:<span>{children}</span>,
-    img:({src,alt})=><Picture session={session} src={src} alt={alt}/>,
-    input:()=>null,
-    li:({node,children})=>{
-      const task=items.find(t=>t.start===node.position?.start.offset)
-      return <li className={task?'note-task':''} data-task={task?.pos} data-done={task?.done}>
-        {task&&<input type="checkbox" aria-label={task.label||'待办'} checked={task.done}
-          onChange={()=>change(body.slice(0,task.pos)+(task.done?' ':'x')+body.slice(task.pos+1))}/>}
-        {children}
-      </li>
-    }
-  }
-  return <div className="session-markdown note-preview"><Markdown skipHtml remarkPlugins={[gfm]} components={components}>{body}</Markdown></div>
+// Stable component types preserve image state when a checkbox or save status changes.
+const PreviewContext=React.createContext(null)
+function PreviewLink({href,children}){
+  const {jump}=React.useContext(PreviewContext)
+  return /^#source-[af]-[0-9a-f]{64}$/.test(href)?
+    <button className="original" onClick={()=>jump(href)}>{children} ↗</button>:<span>{children}</span>
+}
+function PreviewImage({src,alt}){
+  const {session}=React.useContext(PreviewContext)
+  return <Picture session={session} src={src} alt={alt}/>
+}
+function PreviewItem({node,children}){
+  const {body,items,change,markers}=React.useContext(PreviewContext)
+  const task=items.find(t=>t.start===node.position?.start.offset)
+  const sortable=task&&markers.has(task.pos-1)
+  return <li className={task?(sortable?'note-task note-sortable':'note-task'):''} data-task={task?.pos} data-done={task?.done}>
+    {sortable&&<button type="button" className="note-task-grip" draggable data-note-task={task.pos-1}
+      title="拖动排序，或按上下方向键移动" aria-label={'调整任务顺序：'+(task.label||'待办')+'。按上下方向键移动'}><GripVertical size={14}/></button>}
+    {task&&<input type="checkbox" aria-label={task.label||'待办'} checked={task.done}
+      onChange={()=>change(body.slice(0,task.pos)+(task.done?' ':'x')+body.slice(task.pos+1))}/>}
+    {children}
+  </li>
+}
+const previewComponents={a:PreviewLink,img:PreviewImage,input:()=>null,li:PreviewItem}
+
+function Preview({session,body,items,change,jump,onSort}){
+  const container=useRef(null),latest=useRef(null)
+  latest.current={body,change,onSort}
+  const markers=React.useMemo(()=>sortableMarkers(body),[body])
+  useEffect(()=>installTaskSorting(container.current,{
+    read:()=>latest.current.body,
+    apply:(result,before)=>{latest.current.onSort(before,result.body);latest.current.change(result.body)}
+  }),[session.key])
+  return <div ref={container} className="session-markdown note-preview"><PreviewContext.Provider value={{session,body,items,change,jump,markers}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
 }
 
 export function Notebook({session,tab,setTab,details,capture,focus,jump}){
@@ -119,10 +142,12 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
   const [source,showSource]=useState(false)
   const [error,report]=useState('')
   const [saving,status]=useState(false)
+  const [lastSort,rememberSort]=useState(null)
   const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
   const state=useRef({alive:true,initialized:false,text:'',dirty:false})
   const input=useRef(null),file=useRef(null),panel=useRef(null)
   const [reload,retry]=useState(0)
+  useEffect(()=>rememberSort(null),[key])
   function update(n){
     const s=state.current
     s.initialized=true;s.rev=n.revision;s.text=n.body
@@ -291,6 +316,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
           <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files[0]);e.target.value=''}}/>
           <button title="添加图片" onClick={()=>file.current.click()}><ImagePlus size={16}/></button>
           <button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>
+          {!edit&&lastSort?.after===body&&<button title="撤销最近一次排序" onClick={()=>{change(lastSort.before);rememberSort(null)}}>撤销排序</button>}
           <button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>
           {edit&&<button title={source?'切换到实时编辑':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
           <button onClick={()=>{flush();editing(!edit)}}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读':'编辑'}</button>
@@ -301,7 +327,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump}){
             onChange={change} onSave={flush} onBlur={flush} onImage={attach} onTableChange={tableChanged}
             onComposition={active=>{state.current.composing=active}} loadAsset={src=>call('asset',session,{src})}/>
         </React.Suspense>:
-          <div ref={panel} className="note-scroll">{body.trim()?<Preview {...{session,body,items,change,jump}}/>:
+          <div ref={panel} className="note-scroll">{body.trim()?<Preview {...{session,body,items,change,jump}} onSort={(before,after)=>rememberSort({before,after})}/>:
             <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}</div>}
         <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
           {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读</span>:!items.length&&body.trim()&&<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>}
