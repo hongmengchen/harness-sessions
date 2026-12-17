@@ -160,6 +160,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   const updating = observed && Date.now() - lastActivity < 15000
   const [tab,showTab]=useState(()=>localStorage.getItem('notes.tab') ?? (innerWidth>1180?'note':''))
   const [capture,setCapture]=useState(null)
+  const [keyboardRequest,setKeyboardRequest]=useState(null)
   const [source,locate]=useState(null)
   const markers=React.useContext(Markers)
   const buttons=useRef(null)
@@ -169,6 +170,29 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
     localStorage.setItem('notes.tab',next)
     if(!next)toggle.current?.focus()
   }
+  useEffect(()=>{
+    function onKey(event){
+      if(event.isComposing||event.repeat||event.altKey)return
+      const target=event.target
+      if(target?.closest?.('dialog[open],[role="dialog"],[role="menu"]'))return
+      if(event.key==='F6'&&!event.ctrlKey&&!event.metaKey){
+        event.preventDefault()
+        const active=document.activeElement
+        const current=active?.closest?.('.notebook')?2:active?.closest?.('.session-reader')?1:0
+        const next=(current+(event.shiftKey?-1:1)+3)%3
+        if(next===0)document.querySelector('.session-search input')?.focus()
+        else if(next===1)(document.querySelector('.session-reader-scroll')||document.querySelector('.session-reader'))?.focus()
+        else {setTab('note');setKeyboardRequest(previous=>({action:'focus',id:(previous?.id||0)+1}))}
+        return
+      }
+      if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)&&!event.shiftKey&&!target?.closest?.('.notebook')&&
+        !target?.closest?.('input,textarea,select,[contenteditable="true"]')){
+        event.preventDefault();setTab('note');setKeyboardRequest(previous=>({action:'edit',id:(previous?.id||0)+1}))
+      }
+    }
+    document.addEventListener('keydown',onKey)
+    return ()=>document.removeEventListener('keydown',onKey)
+  },[])
   useEffect(()=>{
     if(focus?.key===session.key)showTab('note')
   },[focus,session.key])
@@ -192,7 +216,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
             {process && <><dt>进程</dt><dd>{process.kind === 'background' ? '后台会话' : '交互会话'} · {process.alive ? '运行中' : '未运行'}{process.waitingFor && ` · ${process.waitingFor}`}</dd></>}
 </>
   return <div className="reader-layout">
-  <section className="session-reader" aria-label="会话内容">
+  <section className="session-reader" aria-label="会话内容" tabIndex={-1}>
     <div className="session-reader-heading">
       <div className="session-reader-title">
         <AgentLogo id={session.provider} name={session.providerName}/>
@@ -218,7 +242,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
 
             </div>
           </details>
-          <button ref={toggle} title="笔记与详情" aria-expanded={!!tab} onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]&&<b>{markers[session.key]}</b>}</button>
+          <button ref={toggle} title="笔记与详情" aria-description="F6 切换区域，Ctrl+Enter 编辑笔记" aria-expanded={!!tab} onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]&&<b>{markers[session.key]}</b>}</button>
         </div>
       </div>
       <div className="session-reader-context">
@@ -244,7 +268,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
       <Transcript key={`${finalOnly}:${transcriptVersion}:${revision}`} excerpt={excerpt} source={source} clearSource={()=>locate(null)} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
     </Suspense>}
   </section>
-  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort}} focus={focus?.key===session.key?focus:null}/>
+  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort,keyboardRequest}} focus={focus?.key===session.key?focus:null}/>
   </div>
 }
 
