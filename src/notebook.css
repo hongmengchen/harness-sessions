@@ -48,6 +48,8 @@
 .note-editor .cm-editor{height:100%;font-size:14px}
 .note-editor .cm-scroller{overflow:auto;padding:16px 19px 28px;font-family:inherit}
 .note-editor .cm-content{max-width:none;padding:0;font-family:inherit;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.note-editor .cm-editor .cm-content,.note-editor .cm-editor .cm-table-widget [contenteditable]{caret-color:var(--ink)}
+.note-editor .cm-editor .cm-cursor,.note-editor .cm-editor .cm-dropCursor{border-left-color:var(--ink)}
 .note-editor .cm-placeholder{color:var(--muted);white-space:pre-wrap}
 .note-editor .cm-task-checkbox{accent-color:var(--accent);cursor:pointer}
 .note-editor .cm-note-image{display:inline-block;max-width:100%;color:var(--muted)}
