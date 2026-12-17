@@ -1,4 +1,4 @@
-const { readFile } = require('node:fs/promises')
+const { readFile, readdir, stat } = require('node:fs/promises')
 const { homedir } = require('node:os')
 const path = require('node:path')
 
@@ -29,6 +29,53 @@ async function readDesktopProjects(home = path.resolve(process.env.CODEX_HOME ||
   } catch {
     return {}
   }
+}
+
+// Desktop uses private metadata. Link only unambiguous records within one account and organization.
+async function claudeDesktopRelations(ids, roots) {
+  const known = new Set(ids), relations = new Map(), conflicts = new Set()
+  const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+  const list = async dir => readdir(dir,{withFileTypes:true}).catch(()=>[])
+  if (!roots) {
+    const home=homedir(), data=process.env.LOCALAPPDATA
+    roots = [process.platform==='win32' ? path.join(process.env.APPDATA||path.join(home,'AppData','Roaming'),'Claude','claude-code-sessions') :
+      path.join(home,process.platform==='darwin'?'Library/Application Support/Claude':'.config/Claude','claude-code-sessions')]
+    if(data) for(const entry of await list(path.join(data,'Claude-Data')))
+      if(entry.isDirectory() && /^claude_[a-z0-9]+$/i.test(entry.name)) roots.push(path.join(data,'Claude-Data',entry.name,'claude-code-sessions'))
+  }
+  for(const root of roots) for(const account of await list(root)) {
+    if(!account.isDirectory())continue
+    for(const org of await list(path.join(root,account.name))) {
+      if(!org.isDirectory())continue
+      const folder=path.join(root,account.name,org.name), byNative=new Map(), byCli=new Map(), rows=[]
+      for(const entry of (await list(folder)).slice(0,10000)) {
+        if(!entry.isFile() || !/^(?:local_)?[a-f0-9-]{36}\.json$/i.test(entry.name))continue
+        try {
+          const file=path.join(folder,entry.name), info=await stat(file)
+          if(info.size>1024*1024)continue
+          const row=JSON.parse(await readFile(file,'utf8'))
+          if(!uuid.test(row.cliSessionId||'') || !known.has(row.cliSessionId))continue
+          const native=entry.name.slice(0,-5)
+          rows.push({native,cli:row.cliSessionId,from:row.spawnedFrom,fork:row.forkedFromSessionId,detached:row.lineageDetached})
+          byNative.set(native,byNative.has(native)?null:row.cliSessionId)
+          byCli.set(row.cliSessionId,byCli.has(row.cliSessionId)?null:row.cliSessionId)
+        } catch { /* Ignore partial or inaccessible metadata. */ }
+      }
+      for(const row of rows) {
+        if(row.detached===true)continue
+        const native=typeof row.from?.sessionId==='string'?row.from.sessionId:row.fork
+        if(typeof native!=='string')continue
+        const parent=byNative.get(native)||byCli.get(native)
+        if(!parent||parent===row.cli)continue
+        const value={parentId:parent,relationKind:row.from?.btw===true?'side':'child'}
+        const previous=relations.get(row.cli)
+        if(previous && (previous.parentId!==parent || previous.relationKind!==value.relationKind)) conflicts.add(row.cli)
+        else relations.set(row.cli,value)
+      }
+    }
+  }
+  for(const id of conflicts)relations.delete(id)
+  return relations
 }
 
 function createProjectIndex(native = [], desktop = {}, sections = []) {
@@ -138,4 +185,4 @@ function directoryProjects(provider,sessions,configured=[]) {
   return {projects:[...projects.values()],sessions:rows}
 }
 
-module.exports = { createProjectIndex, readDesktopProjects, directoryKey, directoryProjects, orderProjects, ranks }
+module.exports = { createProjectIndex, readDesktopProjects, claudeDesktopRelations, directoryKey, directoryProjects, orderProjects, ranks }
