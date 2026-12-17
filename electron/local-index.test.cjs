@@ -35,16 +35,20 @@ test('Codex project list includes older threads and correct worktrees without sc
     INSERT INTO projects VALUES ('one','Repository',0)`)
   db.prepare('INSERT INTO project_roots VALUES (?,?,0)').run('one',main)
   const insert = db.prepare("INSERT INTO threads VALUES (?,?,NULL,NULL,?,'preview',?,99,?,'vscode',?)")
-  for (let i=0;i<33;i++) insert.run('t'+i,cwd,'Title '+i,i,Number(i===31),i===32?'parent':null)
+  for (let i=0;i<33;i++) insert.run('t'+i,cwd,'Title '+i,i,Number(i===31),i>=31?'t30':null)
   db.close()
-  const h = createHarnessHistory({ detect, codexIndex: () => readIndex(dir), desktopProjects:async()=>({}),
-    antigravity:createAntigravity(dir), listCodex:async()=>assert.fail('unexpected server') })
+  const h = createHarnessHistory({ detect:async id=>id==='codex'?{version:'test',file:'fixture'}:unavailable(), codexIndex: () => readIndex(dir), desktopProjects:async()=>({}),
+    archivedCodex:async()=>[], antigravity:createAntigravity(dir), listCodex:async()=>assert.fail('unexpected server') })
   const page = (await h.list()).providers[0]
-  assert.equal(page.sessions.length,31)
-  assert.equal(page.sessions[0].title,'Title 30')
+  assert.equal(page.sessions.length,32)
+  assert.equal(page.sessions.find(s=>s.id==='t32').parentId,'t30')
+  assert.equal(page.sessions[0].title,'Title 32')
   assert.equal(page.sessions.at(-1).projectId,'codex:one')
   assert.equal(page.sessions[0].workspace,cwd)
-  assert.equal((await h.recent()).sessions.length,31)
+  assert.equal((await h.recent()).sessions.length,32)
+  const archived=await h.archived([page])
+  assert.equal(archived[0].sessions[0].id,'t31')
+  assert.equal(archived[0].sessions[0].parentId,'t30')
 })
 
 test('missing Codex schema uses App Server without creating a DB', async t => {
@@ -105,4 +109,21 @@ test('optional hook ignores subagents and late stops, never persists conversatio
   assert.ok(!fs.readFileSync(file,'utf8').includes('private'))
   fs.writeFileSync(file,JSON.stringify({live:'working',at:Date.now()-910000}))
   assert.equal((await recentEvents(dir)).size,0)
+})
+
+test('side chat reads stop at the inherited-history boundary', async () => {
+  const boundary={type:'userMessage',content:[{type:'text',text:'Side conversation boundary.\nEverything before this boundary is inherited history.'}]}
+  const user=text=>({type:'userMessage',content:[{type:'text',text}]})
+  const agent=text=>({type:'agentMessage',phase:'final_answer',text})
+  const history=createHarnessHistory({detect,desktopProjects:async()=>({}),codexIndex:async()=>({projects:[],threads:[
+    {id:'parent',cwd:'C:/repo',updatedAt:1},{id:'child',attachedToThreadId:'parent',cwd:'C:/repo',updatedAt:2}
+  ],indexed:true}),readTurns:async()=>({turns:[{id:'a',status:'completed',items:[user('parent secret'),agent('old')]},
+    {id:'b',status:'completed',items:[boundary,user('side question'),agent('side answer')]}],cursor:'older'}),
+  readCodex:async()=>({items:[user('parent secret'),boundary,user('side question'),agent('side answer')],cursor:'older'})})
+  await history.list()
+  for(const final of [true,false]){
+    const page=await history.read('codex','child',null,final,true)
+    assert.equal(page.cursor,null)
+    assert.deepEqual(page.messages.map(m=>m.blocks[0].text),['side question','side answer'])
+  }
 })

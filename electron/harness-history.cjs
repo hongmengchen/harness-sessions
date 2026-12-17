@@ -19,6 +19,7 @@ function title(name, preview) {
 function codexSession(thread) {
   return {
     id: thread.id,
+    ...(thread.attachedToThreadId && { parentId: thread.attachedToThreadId }),
     title: title(thread.name, thread.preview),
     workspace: thread.cwd || '',
     ...(thread.hook && { hook: thread.hook }),
@@ -187,6 +188,13 @@ function claudeRow(row,finalOnly) {
   return messages.map((message,i)=>row.uuid?{...message,sourceId:row.uuid+':'+i}:message)
 }
 
+// A side chat may include the parent transcript before Codex's boundary marker.
+function sideItems(items) {
+  const boundary = items.findIndex(item => item?.type === 'userMessage' &&
+    Array.isArray(item.content) && item.content.some(part => typeof part?.text === 'string' && part.text.trimStart().startsWith('Side conversation boundary.')))
+  return boundary < 0 ? { items, boundary: false } : { items: items.slice(boundary + 1), boundary: true }
+}
+
 function validCodexCursor(cursor) {
   return cursor !== null && typeof cursor === 'object' && ['active', 'archived'].every(key => {
     const value = cursor[key]
@@ -279,7 +287,9 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
       try {
         if (!catalog.cli.file) throw Error()
         const threads = await archivedCodex(catalog.cli.file)
-        const sessions = remember('codex', threads.map(t => codexSession({ ...t, archived: true })))
+        const local = catalog.indexed ? await codexIndex().catch(() => null) : null
+        const combined = new Map([...threads, ...(local?.archivedAttached || [])].map(t => [t.id,t]))
+        const sessions = remember('codex', [...combined.values()].map(t => codexSession({ ...t, archived: true })))
         return { ...p, sessions, cursor: null }
       } catch {
         return { ...p, sessions: [], cursor: null, status: 'error', message: '无法读取 Codex 归档，请检查本机 Codex CLI。' }
@@ -347,10 +357,17 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
       if (!catalog.cli.file && !catalog.cli.version) throw Error('已读取项目索引，请安装 Codex CLI 以查看正文。')
       if (finalOnly) {
         const page = await readTurns(catalog.cli.file, id, cursor, latest ? 5 : 10, 'full', latest)
-        return { messages: page.turns.flatMap(turn=>finalCodexMessages(turn).map((m,i)=>turn.id?{...m,sourceId:turn.id+':'+i}:m)), cursor: page.cursor ?? null }
+        let boundary = false
+        const turns = session.parentId ? page.turns.map(turn => {
+          const result = sideItems(turn.items); if (result.boundary) boundary = true
+          return { ...turn, items: result.items, boundary: result.boundary }
+        }) : page.turns
+        const start = boundary ? turns.findIndex(turn => turn.boundary) : 0
+        return { messages: turns.slice(start).flatMap(turn=>finalCodexMessages(turn).map((m,i)=>turn.id?{...m,sourceId:turn.id+':'+i}:m)), cursor: boundary ? null : page.cursor ?? null }
       }
       const page = await readCodex(catalog.cli.file, id, cursor, pageSize,latest)
-      return { messages: page.items.filter(Boolean).map(item=>item.id?{...codexMessage(item),sourceId:item.id}:codexMessage(item)), cursor: page.cursor ?? null }
+      const result = session.parentId ? sideItems(page.items) : {items:page.items,boundary:false}
+      return { messages: result.items.filter(Boolean).map(item=>item.id?{...codexMessage(item),sourceId:item.id}:codexMessage(item)), cursor: result.boundary ? null : page.cursor ?? null }
     }
 
     if(latest) {
