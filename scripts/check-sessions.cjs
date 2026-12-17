@@ -20,8 +20,9 @@ let autoSort=true
 const notes=require(path.join(root,'electron/notebook.cjs')).notebook(profile,(name,value)=>{
  for(const w of BrowserWindow.getAllWindows())w.webContents.send('tool:'+name,value)
 },()=>autoSort)
-let reads=0, saves=0, saveDelay=0, externalLocated=false, assetReads=0
+let reads=0, saves=0, saveDelay=0, externalLocated=false, assetReads=0, openedProject=null
 ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
+ if(method==='open-project'){openedProject=[agent,id];return}
  if(method==='notebook'){
   if(agent==='asset')assetReads++
   if(agent==='save'){
@@ -188,7 +189,13 @@ app.whenReady().then(async()=>{
  await wait(text('.session-reader-scroll')+'?.includes("antigravity Example")')
  win.setSize(1460,850)
  nativeTheme.themeSource='dark'
+ await click('[aria-label="更多操作"]')
+ await js(`Array.from(document.querySelectorAll('.session-reader-controls button')).find(b=>b.textContent==='在终端中打开').click()`)
+ await delay(50)
+ assert.deepEqual(openedProject,['C:\\demo','terminal'])
  await click('[title="笔记与详情"]')
+ await wait('!!document.querySelector(".note-empty")')
+ await click('.note-empty')
  await wait('!!document.querySelector(".note-editor .cm-content")')
  const noteSession={provider:'antigravity',id:'antigravity1'}
  const press=async(key,modifiers=[])=>{
@@ -267,6 +274,8 @@ app.whenReady().then(async()=>{
  for(let i=0;i<70&&!(await notes('get',noteSession)).body.includes('切换后保留');i++)await delay(50)
  assert.match((await notes('get',noteSession)).body,/切换后保留/,'switching sessions commits the active table cell')
  wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
+ await wait(text('.note-preview')+'?.includes("切换后保留")')
+ await click('.note-tools button:last-child')
  await wait('!!document.querySelector(".cm-table-widget")')
  await click('[title="切换到 Markdown 源码"]')
  await wait(text('.note-editor .cm-content')+'?.includes("## 阶段决定")')
@@ -319,9 +328,11 @@ app.whenReady().then(async()=>{
  await write('快速切换会话')
  wc.send('tool:external-session',{agent:'claude',id:'claude3'})
  await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
- await wait('!!document.querySelector(".note-editor .cm-content")')
+ await wait('!!document.querySelector(".note-empty")')
+ assert.equal(await js('!!document.querySelector(".note-editor")'),false,'switching sessions opens note in preview')
  wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
- await wait(text('.note-editor .cm-content')+'?.includes("快速切换会话")')
+ await wait(text('.note-preview')+'?.includes("快速切换会话")')
+ assert.equal(await js('!!document.querySelector(".note-editor")'),false,'returning to a session opens saved note in preview')
  await js("(()=>{const x=document.querySelector('.session-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(x,'快速切换');x.dispatchEvent(new Event('input',{bubbles:true}))})()")
  await wait('document.querySelectorAll(".note-results button").length===1')
  await click('.note-results button')
