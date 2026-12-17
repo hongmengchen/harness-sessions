@@ -228,6 +228,11 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
           <details ref={buttons} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape')buttons.current.open=false}}>
             <summary title="更多操作" aria-label="更多操作"><Ellipsis size={18}/></summary>
             <div className="session-reader-controls" onClick={()=>buttons.current.open=false}>
+              {(worktree?.root||session.workspace) && <>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'files').catch(e=>setLinkError(e.message))}>在文件管理器中打开</button>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'terminal').catch(e=>setLinkError(e.message))}>在终端中打开</button>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'vscode').catch(e=>setLinkError(e.message))}>在 VS Code 中打开</button>
+              </>}
               {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(e.message))}>关联清理</button>}
               {session.orphan ? <span>仅保留笔记</span> : session.provider === 'antigravity' ?
           <button className="session-updated" aria-expanded={guide} onClick={() => setGuide(!guide)}>如何删除</button> : <>

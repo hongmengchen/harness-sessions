@@ -161,7 +161,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const key=session.key
   const [note,setNote]=useState(null)
   const [body,display]=useState('')
-  const [edit,editing]=useState(true)
+  const [edit,editing]=useState(false)
   const [source,showSource]=useState(false)
   const [error,report]=useState('')
   const [saving,status]=useState(false)

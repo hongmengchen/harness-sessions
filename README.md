@@ -138,3 +138,5 @@ Windows 独立版可以接收 Skill Stats 发起的本机会话跳转。两款�
 本项目采用 [MIT License](LICENSE)。笔记实时编辑使用 [CodeMirror](https://codemirror.net/) 和 [live-markdown-core](https://github.com/getlatentic/live-markdown)。第三方依赖遵循各自的许可证，插件包内附带编辑器和 Markdown 解析器的许可文件。
 
 发布统一使用 [Release channels](.github/workflows/release.yml)。参见 [渠道和版本规则](https://github.com/hongmengchen/harness-desk/blob/main/distribution/README.md)。
+
+会话详情的“更多操作”可将当前会话目录（优先使用关联工作树）在文件管理器、终端或 VS Code 中打开。切换会话后笔记默认显示预览；未完成的编辑仍会按原有机制保存。此功能目前支持 Windows。
