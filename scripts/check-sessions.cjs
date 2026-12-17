@@ -16,8 +16,8 @@ for(const p of catalog.providers){
  p.projects=catalog.projects.map(proj=>({...proj,id:p.id+':'+proj.id,name:p.id+' '+proj.name}))
 }
 catalog.projects=catalog.providers.flatMap(p=>p.projects)
-let reads=0
-ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
+let reads=0, externalLocated=false
+ipcMain.handle('plugin',async (_,method,agent,id,cursor,final,direction)=> {
  if(method==='harness-list')return {...catalog,providers:catalog.providers
     .filter(p=>agent!=='archived'||p.id!=='antigravity')
     .map(p=>({...p,sessions:p.sessions.filter(s=>!!s.archived===(agent==='archived'))}))}
@@ -37,7 +37,12 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
  }
  if(method==='list-view')return agent||'projects'
  if(method==='mode')return true
+ if(method==='locate'){
+  if(agent==='antigravity'&&id==='antigravity1'){await delay(250);externalLocated=true}
+  return catalog.providers.find(p=>p.id===agent)?.sessions.find(s=>s.id===id)
+ }
  if(method==='harness-read'){
+  if(agent==='antigravity'&&id==='antigravity1'&&!externalLocated)throw Error('session read before locate finished')
   assert.equal(direction,'latest')
   reads++
   const messages=Array.from({length:18},(_,i)=>({role:i%2?'assistant':'user',blocks:[{text:(cursor?'Earlier':agent+' Example')+' '+i}]}))
@@ -48,8 +53,17 @@ ipcMain.handle('plugin',(_,method,agent,id,cursor,final,direction)=> {
 })
 app.whenReady().then(async()=>{
  nativeTheme.themeSource='dark'
+ const pendingWin=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,preload:path.resolve(__dirname,'../runtime/plugin-preload.cjs')}})
+ await pendingWin.loadURL('data:text/html,<body>Ready</body>')
+ pendingWin.webContents.send('tool:external-session',{agent:'codex',id:'first'})
+ pendingWin.webContents.send('tool:external-session',{agent:'claude',id:'last'})
+ await delay(50)
+ await pendingWin.webContents.executeJavaScript('window.desk.on("external-session", v=>{ window.receivedExternal=v }); true')
+ await delay(50)
+ assert.deepEqual(await pendingWin.webContents.executeJavaScript('window.receivedExternal'),{agent:'claude',id:'last'})
  const win=new BrowserWindow({width:980,height:740,show:false,webPreferences:{offscreen:true,preload:path.resolve(__dirname,'../runtime/plugin-preload.cjs'),backgroundThrottling:false,additionalArguments:['--desk-split=292']}})
- const wc=win.webContents, js=script=>wc.executeJavaScript(script)
+ pendingWin.destroy()
+ const wc=win.webContents, js=script=>wc.executeJavaScript(script).catch(e=>{console.error('UI test expression',script);throw e})
  await win.loadFile(path.join(root,'dist/index.html'))
  async function wait(query){
    for(let i=0;i<70;i++){if(await js(query))return;await delay(50)}
@@ -151,6 +165,8 @@ app.whenReady().then(async()=>{
  await wait(text('.session-reader-scroll')+'?.includes("claude Example")')
  for(let i=0;i<40&&reads===before;i++)await delay(50)
  assert(reads>before,'second click must open the latest page')
+ wc.send('tool:external-session',{agent:'antigravity',id:'antigravity1'})
+ await wait(text('.session-reader-scroll')+'?.includes("antigravity Example")')
  console.log('Session UI: passed')
  app.exit(0)
 }).catch(e=>{console.error(e);app.exit(1)})

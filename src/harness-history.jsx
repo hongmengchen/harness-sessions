@@ -346,7 +346,10 @@ export function HarnessHistory() {
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
   const pendingJump = useRef(null)
-  useEffect(()=>window.desk?.on('project',({project,agent,id,initial,fromTray,fromPet})=>{
+  const navigation = useRef(0)
+  useEffect(()=>{
+    const onProject=({project,agent,id,initial,fromTray,fromPet})=>{
+    const request=++navigation.current
     pendingJump.current=null
     invalidatePageRequest()
     setError('')
@@ -357,16 +360,26 @@ export function HarnessHistory() {
     receivedProject.current = true
     setSearch('')
     setProvider(agent || '')
-    setSelectedKey(id ? agent + ':' + id : '')
     if(fromPet && id && agent) {
       // Re-open even the currently selected session at its newest turn.
+      setSelectedKey(agent + ':' + id)
       pendingJump.current={agent,id}
       setOpened({})
       return refresh()
     }
-    if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id))return
-    if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))).catch(e=>setError(e.message))
-  }),[])
+    if(!fromPet && fromTray && catalogRef.current.providers.find(p=>p.id===agent)?.sessions.some(s=>s.id===id)){setSelectedKey(agent+':'+id);return}
+    setSelectedKey('')
+    if(id&&agent)window.desk.invoke('locate',agent,id).then(session=>{
+      if(request!==navigation.current)return
+      if(!session || session.id!==id)throw Error('找不到对应的本地会话')
+      setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))
+      setSelectedKey(agent+':'+id)
+    }).catch(e=>{if(request===navigation.current)setError(e.message)})
+    }
+    const offProject=window.desk?.on('project',onProject)
+    const offExternal=window.desk?.on('external-session',onProject)
+    return ()=>{navigation.current++;offProject?.();offExternal?.()}
+  },[])
   const [selectedKey, setSelectedKey] = useState('')
   const [finalOnly, setFinalOnly] = useState(true)
   useEffect(() => {
@@ -514,6 +527,7 @@ export function HarnessHistory() {
   }), [])
 
   function toggleArchive() {
+    navigation.current++
     pendingJump.current=null
     setArchived(!archived)
     if (provider === 'antigravity') setProvider('')
@@ -526,6 +540,7 @@ export function HarnessHistory() {
   }
 
   function chooseProvider(id) {
+    navigation.current++
     pendingJump.current=null
     if (id === provider && !scoped && !search) return
     if (!busy && Date.now() - lastListed.current > 12000) refresh()
@@ -553,6 +568,7 @@ export function HarnessHistory() {
   }
 
   function selectSession(key) {
+    navigation.current++
     pendingJump.current=null
     setSelectedKey(key)
     setNotice('')

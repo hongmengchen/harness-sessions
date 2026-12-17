@@ -1,7 +1,17 @@
 const {ipcRenderer,contextBridge}=require('electron')
+let pendingExternal=null,externalHandler=null
+ipcRenderer.on('tool:external-session',(_event,value)=>{
+  if(externalHandler)externalHandler(value)
+  else pendingExternal=value
+})
 contextBridge.exposeInMainWorld('desk',{
   invoke:(method,...args)=>ipcRenderer.invoke('plugin',method,...args),
   on:(event,handler)=>{
+    if(event==='external-session'){
+      externalHandler=handler
+      if(pendingExternal){const value=pendingExternal;pendingExternal=null;queueMicrotask(()=>{if(externalHandler===handler)handler(value)})}
+      return ()=>{if(externalHandler===handler)externalHandler=null}
+    }
     const cb=(_,value)=>handler(value)
     ipcRenderer.on('tool:'+event,cb)
     return ()=>ipcRenderer.removeListener('tool:'+event,cb)
