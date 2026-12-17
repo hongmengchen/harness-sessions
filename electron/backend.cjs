@@ -11,6 +11,15 @@ async function git(folder, args) {
 
 exports.start = async ({ handle, dir, emit }) => {
     const fs = require('node:fs/promises')
+    const notes = require('./notebook.cjs').notebook(dir,emit)
+    handle('notebook', (_,action,session,data)=>notes(action,session,data))
+    handle('session.announced',(_,provider,id,revision)=>notes('announced',{provider,id},{revision}))
+    handle('session.reminder', (_,provider,id)=>notes('reminder',{provider,id}))
+    handle('antigravity-hooks', async (native,action)=>{
+      const result=await require('./antigravity-hook.cjs').manage(native,dir,action)
+      if(result.changed)emit('antigravity-hooks',result)
+      return result
+    })
     const file = path.join(dir, 'settings.json')
     mkdirSync(dir, { recursive: true })
     let settings = {}

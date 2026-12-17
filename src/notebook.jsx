@@ -1,0 +1,288 @@
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import {Check, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw} from 'lucide-react'
+import {checklist,normalize} from '../electron/note-markdown.mjs'
+import './notebook.css'
+
+export const Markers=React.createContext({})
+const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
+const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
+const reason=e=>e.message.replace(/^Error invoking remote method '[^']+': Error: /,'')
+const pending=new Map()
+const drafts=new Map()
+
+// Serialize writes per session even when React switches to a different reader.
+function queue(key,work){
+  const next=(pending.get(key)||Promise.resolve()).catch(()=>{}).then(work)
+  pending.set(key,next)
+  const finish=()=>{if(pending.get(key)===next)pending.delete(key)}
+  next.then(finish,finish)
+  return next
+}
+
+export function useNotebooks(query){
+  const [rows,setRows]=useState([])
+  const [matches,setMatches]=useState([])
+  const [version,bump]=useState(0)
+  const [error,report]=useState('')
+  useEffect(()=>{
+    const refresh=()=>bump(n=>n+1)
+    const off=window.desk.on('notes-changed',refresh)
+    window.addEventListener('focus',refresh)
+    return ()=>{off?.();window.removeEventListener('focus',refresh)}
+  },[])
+  useEffect(()=>{
+    let live=true
+    call('list').then(data=>{
+      if(!live)return
+      setRows((data||[]).filter(x=>!x.error))
+      report(data?.find(x=>x.error)?.error||'')
+    }).catch(e=>{if(live)report(reason(e))})
+    return ()=>{live=false}
+  },[version])
+  useEffect(()=>{
+    setMatches([])
+    if(!query)return
+    let live=true
+    const timer=setTimeout(()=>call('list',{}, {query}).then(data=>{
+      if(live)setMatches((data||[]).filter(x=>!x.error))
+    }).catch(e=>report(reason(e))),180)
+    return ()=>{live=false;clearTimeout(timer)}
+  },[query,version])
+  const markers=Object.fromEntries(rows.map(x=>[x.provider+':'+x.id,x.items.filter(y=>!y.done).length]))
+  async function toggle(row,pos){
+    try{await queue(row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,pos}))}
+    catch(e){report(reason(e))}
+  }
+  return {rows:query?matches:rows,markers,error,toggle}
+}
+
+export function NoteResults({rows,open,toggle,todo,logo}){
+  const groups=new Map()
+  for(const row of rows){
+    const items=todo?row.items.filter(t=>!t.done):[null]
+    if(!items.length)continue
+    const group=row.workspace||'其他会话'
+    if(!groups.has(group))groups.set(group,[])
+    for(const task of items)groups.get(group).push({row,task})
+  }
+  return <div className="note-results">
+    {!groups.size && todo && <p className="session-empty">暂无待办。在笔记中输入「[ ] 任务」即可添加。</p>}
+    {[...groups].map(([name,entries])=><section key={name}>
+      <h4 title={name}>{name.split(/[\\/]/).at(-1)} · {entries.length}</h4>
+      {entries.map(({row,task})=><div key={row.provider+row.id+':'+task?.pos}>
+        {task&&<input type="checkbox" aria-label={'完成 '+task.label} checked={false} onChange={()=>toggle(row,task.pos)}/>}
+        <button onClick={()=>open(row,task?.pos)} title={row.title}>
+          {task&&(task.label||'待填写')}<small>{logo(row.provider)}{row.title}</small>
+        </button>
+      </div>)}
+    </section>)}
+  </div>
+}
+
+function Picture({session,src,alt}){
+  const [url,set]=useState('')
+  useEffect(()=>{
+    let live=true
+    if(/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src))
+      call('asset',session,{src}).then(x=>{if(live)set(x)}).catch(()=>{})
+    return ()=>{live=false}
+  },[src,session.key])
+  return url?<img src={url} alt={alt||'截图'}/>:<span>〔{alt||'图片'} · 仅显示本笔记附件〕</span>
+}
+
+function Preview({session,body,items,change,jump}){
+  const components={
+    a:({href,children})=>/^#source-[af]-[0-9a-f]{64}$/.test(href)?
+      <button className="original" onClick={()=>jump(href)}>{children} ↗</button>:<span>{children}</span>,
+    img:({src,alt})=><Picture session={session} src={src} alt={alt}/>,
+    input:()=>null,
+    li:({node,children})=>{
+      const task=items.find(t=>t.start===node.position?.start.offset)
+      return <li className={task?'note-task':''} data-task={task?.pos} data-done={task?.done}>
+        {task&&<input type="checkbox" aria-label={task.label||'待办'} checked={task.done}
+          onChange={()=>change(body.slice(0,task.pos)+(task.done?' ':'x')+body.slice(task.pos+1))}/>}
+        {children}
+      </li>
+    }
+  }
+  return <div className="session-markdown note-preview"><Markdown skipHtml remarkPlugins={[gfm]} components={components}>{body}</Markdown></div>
+}
+
+export function Notebook({session,tab,setTab,details,capture,focus,jump}){
+  const key=session.key
+  const [note,setNote]=useState(null)
+  const [body,display]=useState('')
+  const [edit,editing]=useState(false)
+  const [error,report]=useState('')
+  const [saving,status]=useState(false)
+  const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
+  const state=useRef({alive:true,initialized:false,text:'',dirty:false})
+  const input=useRef(null),file=useRef(null),panel=useRef(null)
+  const [reload,retry]=useState(0)
+  function update(n){
+    const s=state.current
+    s.initialized=true;s.rev=n.revision;s.text=n.body
+    display(n.body);setNote(n)
+  }
+  function flush(){
+    const s=state.current
+    clearTimeout(s.timer)
+    if(!s.dirty||s.writing||s.blocked)return
+    s.writing=true
+    const snapshot=s.text
+    queue(key,async()=>{
+      try{
+        const n=await call('save',session,{revision:s.rev,body:snapshot})
+        s.rev=n.revision
+        s.dirty=s.text!==snapshot
+        if(!s.dirty)drafts.delete(key)
+        if(s.alive){setNote(n);status(s.dirty)}
+      }catch(e){
+        s.blocked=true
+        drafts.set(key,{body:s.text,rev:s.rev})
+        if(s.alive){report(reason(e));status(false)}
+      }finally{
+        s.writing=false
+        if(s.dirty&&!s.blocked)flush()
+      }
+    })
+  }
+  function change(text){
+    const s=state.current
+    if(!s.initialized||text===s.text)return
+    s.text=text;s.dirty=true
+    if(s.blocked)drafts.set(key,{body:text,rev:s.rev})
+    if(s.alive){display(text);status(!s.blocked)}
+    clearTimeout(s.timer)
+    s.timer=setTimeout(flush,260)
+  }
+  useLayoutEffect(()=>{
+    const s=state.current
+    s.alive=true
+    let serial=0
+    function read(){
+      if(s.dirty||s.writing)return
+      const version=++serial
+      queue(key,()=>call('get',session)).then(n=>{
+        if(!n||!s.alive||s.dirty||serial!==version)return
+        update(n)
+        const draft=drafts.get(key)
+        if(draft){
+          s.blocked=true;s.dirty=true;s.rev=draft.rev;s.text=draft.body
+          display(draft.body);report('上次保存未完成，已恢复本窗口草稿。')
+        }
+      }).catch(e=>{if(s.alive)report(reason(e))})
+    }
+    read()
+    const off=window.desk.on('notes-changed',x=>{if(x.provider===session.provider&&x.id===session.id)read()})
+    window.addEventListener('focus',read)
+    window.addEventListener('pagehide',flush)
+    return ()=>{
+      serial++;s.alive=false;off?.();if(s.dirty)change(normalize(s.text));flush()
+      window.removeEventListener('focus',read)
+      window.removeEventListener('pagehide',flush)
+    }
+  },[key,reload])
+
+  useEffect(()=>{
+    if(!capture||!note||state.current.last===capture)return
+    state.current.last=capture
+    change([state.current.text.trimEnd(),capture.text].filter(Boolean).join('\n\n')+'\n')
+    editing(false)
+    requestAnimationFrame(()=>panel.current?.lastElementChild?.scrollIntoView({block:'nearest'}))
+  },[capture,note])
+  useEffect(()=>{
+    if(!focus||!note||state.current.focus===focus||tab!=='note')return
+    state.current.focus=focus
+    editing(false)
+    requestAnimationFrame(()=>{
+      const el=panel.current?.querySelector('[data-task="'+focus.pos+'"]')||panel.current?.querySelector('[data-done="false"]')
+      if(!el)return
+      el.scrollIntoView({block:'center'})
+      el.querySelector('input')?.focus({preventScroll:true})
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)el.animate([{background:'var(--tint)'},{background:'transparent'}],{duration:1400})
+    })
+  },[focus,note,tab])
+  function insert(text,range){
+    const current=state.current.text
+    const [a,b]=range||[current.length,current.length]
+    change(current.slice(0,a)+text+current.slice(b))
+    if(state.current.alive){
+      editing(true)
+      requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(a+text.length,a+text.length)})
+    }
+  }
+  async function attach(image){
+    if(!image||!note)return
+    const el=input.current, before=state.current.text
+    const range=el?[el.selectionStart,el.selectionEnd]:null
+    try{
+      if(!/^image\/(png|webp|jpeg)$/.test(image.type)||image.size>8388608)throw Error('请选择 8 MB 以内的 PNG、JPEG 或 WebP')
+      const base64=await new Promise((resolve,reject)=>{
+        const reader=new FileReader()
+        reader.onload=()=>resolve(reader.result.split(',')[1])
+        reader.onerror=()=>reject(Error('图片读取失败'))
+        reader.readAsDataURL(image)
+      })
+      const path=await call('image',session,{base64,ext:image.type.slice(6)})
+      if(!state.current.alive)return
+      insert('\n![截图]('+path+')\n',before===state.current.text?range:null)
+    }catch(e){report(reason(e))}
+  }
+  const items=React.useMemo(()=>checklist(body),[body])
+  const done=items.filter(t=>t.done).length
+  function size(n){
+    const value=Math.max(278,Math.min(580,n))
+    resize(value);localStorage.setItem('note.width',String(value))
+  }
+  async function review(){
+    try{setNote(await call('review',session,{revision:note.revision}))}catch(e){report(reason(e))}
+  }
+  return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
+    onKeyDown={e=>{if(e.key==='Escape')setTab('')}}>
+    <div className="note-resize" role="separator" aria-label="调整笔记宽度" tabIndex={0} aria-orientation="vertical"
+      onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))size(innerWidth-e.clientX)}}
+      onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight')size(width+(e.key==='ArrowLeft'?16:-16))}}/>
+    <header>
+      <button aria-pressed={tab==='note'} onClick={()=>setTab('note')}><NotebookPen size={15}/>笔记{items.length>done&&<b>{items.length-done}</b>}</button>
+      <button aria-pressed={tab==='details'} onClick={()=>setTab('details')}>详情</button>
+      <button title="收起右栏" onClick={()=>setTab('')}><PanelRightClose size={16}/></button>
+    </header>
+    {tab==='details'?<dl>{details}</dl>:<>
+      {error&&<div role="alert" className="note-error">{error}
+        {state.current.blocked&&<button onClick={()=>{state.current.blocked=false;report('');flush()}}>重试</button>}
+        <button onClick={()=>{
+          if(state.current.dirty){
+            const a=document.createElement('a')
+            a.href=URL.createObjectURL(new Blob([body],{type:'text/markdown'}))
+            a.download='session-draft.md';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+          }
+          drafts.delete(key);state.current.blocked=false;state.current.dirty=false;report('');retry(n=>n+1)
+        }}>{state.current.dirty?'导出草稿后重新加载':'重新加载'}</button>
+      </div>}
+      {note&&<>
+        <div className="note-tools">
+          <span>{items.length?'已完成 '+done+' / '+items.length:'Markdown'}</span>
+          <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files[0]);e.target.value=''}}/>
+          <button title="添加图片" onClick={()=>file.current.click()}><ImagePlus size={16}/></button>
+          <button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>
+          <button onClick={()=>{change(normalize(body));editing(!edit)}}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'预览':'编辑'}</button>
+        </div>
+        {!!items.length&&<progress value={done} max={items.length}/>}
+        {edit?<textarea ref={input} autoFocus aria-label="Markdown 笔记" value={body} spellCheck={false}
+          placeholder="记录决定、下一步或暂缓原因…&#10;&#10;[ ] 输入待办&#10;Ctrl + V 粘贴截图"
+          onPaste={e=>{const image=e.clipboardData.files[0];if(image){e.preventDefault();attach(image)}}}
+          onChange={e=>{const s=e.target, start=s.selectionStart;const raw=s.value;const normalized=normalize(raw);change(normalized);if(normalized!==raw){const next=start+normalized.length-raw.length;requestAnimationFrame(()=>s.setSelectionRange(next,next))}}} onBlur={()=>{change(normalize(state.current.text));flush()}}
+          onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){change(normalize(body));editing(false)}}}/>:
+          <div ref={panel} className="note-scroll">{body.trim()?<Preview {...{session,body,items,change,jump}}/>:
+            <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}</div>}
+        <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
+          {edit?<span>Ctrl + Enter 预览</span>:!items.length&&body.trim()&&<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>}
+        </footer>
+      </>}
+    </>}
+  </aside>
+}

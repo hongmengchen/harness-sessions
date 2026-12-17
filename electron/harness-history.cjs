@@ -183,8 +183,8 @@ async function claudeTranscript(id, home) {
 function claudeRow(row,finalOnly) {
   if (row.isSidechain || row.isMeta || !['user','assistant','system'].includes(row.type)) return
   if (row.type==='system' && !row.message && row.content) row={...row,message:row.content}
-  if (finalOnly) return finalClaudeMessage(row)
-  return claudeMessages(row)
+  const messages=finalOnly?[finalClaudeMessage(row)].filter(Boolean):claudeMessages(row)
+  return messages.map((message,i)=>row.uuid?{...message,sourceId:row.uuid+':'+i}:message)
 }
 
 function validCodexCursor(cursor) {
@@ -347,10 +347,10 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
       if (!catalog.cli.file && !catalog.cli.version) throw Error('已读取项目索引，请安装 Codex CLI 以查看正文。')
       if (finalOnly) {
         const page = await readTurns(catalog.cli.file, id, cursor, latest ? 5 : 10, 'full', latest)
-        return { messages: page.turns.flatMap(finalCodexMessages), cursor: page.cursor ?? null }
+        return { messages: page.turns.flatMap(turn=>finalCodexMessages(turn).map((m,i)=>turn.id?{...m,sourceId:turn.id+':'+i}:m)), cursor: page.cursor ?? null }
       }
       const page = await readCodex(catalog.cli.file, id, cursor, pageSize,latest)
-      return { messages: page.items.filter(Boolean).map(codexMessage), cursor: page.cursor ?? null }
+      return { messages: page.items.filter(Boolean).map(item=>item.id?{...codexMessage(item),sourceId:item.id}:codexMessage(item)), cursor: page.cursor ?? null }
     }
 
     if(latest) {
@@ -483,7 +483,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     const label = { archive:'归档', unarchive:'恢复', delete:'永久删除' }[action]
     const clean = s => String(s || '未知').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 240)
     const target = [names[provider], id, clean(session.title), clean(session.workspace)].join('\n')
-    const note = action === 'delete' ? '会话和关联子会话记录将被永久删除，无法撤销。' :
+    const note = action === 'delete' ? '会话和关联子会话记录将被永久删除，无法撤销。独立保存的笔记、摘录和附件会保留。' :
       action === 'unarchive' ? '会话将返回正常列表。' :
       provider === 'codex' ? '可在已归档中恢复此会话。Codex 也可能归档子会话，恢复主会话不保证恢复所有子会话。' :
       '保留会话内容，可在已归档中恢复。'

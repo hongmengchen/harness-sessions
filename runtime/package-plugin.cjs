@@ -13,6 +13,8 @@ async function build(){
   }
   if(id==='git-branch-manager') fs.copyFileSync('sync.ps1',path.join(root,'sync.ps1'))
   if(id==='harness-sessions'){
+    await require('esbuild').build({ entryPoints:['electron/note-markdown.mjs'], bundle:true,
+      platform:'node', format:'esm', target:'node24', outfile:path.join(root,'electron/note-markdown.mjs') })
     const sdk=path.join(root,'electron/sdk.mjs')
     await require('esbuild').build({
       entryPoints:['node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs'],

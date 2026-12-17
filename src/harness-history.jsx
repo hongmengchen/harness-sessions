@@ -1,5 +1,7 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search } from 'lucide-react'
+import { Notebook, Markers, NoteResults, useNotebooks } from './notebook.jsx'
+import { NotebookPen, ListChecks, SquareTerminal, Ellipsis, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
@@ -57,7 +59,7 @@ function CopyRef({ value, label = value }) {
 function AgentHooks({agent}) {
   const claude=agent==='claude'
   const method=agent+'-hooks'
-  const hint=claude?'请在 Claude Code 的 /hooks 核对，重新打开会话后生效。':'请在 Codex 的「钩子」或 /hooks 中审核。'
+  const hint=agent==='antigravity'?'请在 Antigravity /hooks 中核对，需支持主会话 Stop 事件。':claude?'请在 Claude Code 的 /hooks 核对，重新打开会话后生效。':'请在 Codex 的「钩子」或 /hooks 中审核。'
   const [present,setPresent] = useState(null)
   const [pending,setPending] = useState(false)
   const [note,setNote] = useState('')
@@ -96,7 +98,7 @@ function AgentHooks({agent}) {
   </div>
 }
 
-function SessionReader({ session, finalOnly, onModeChange }) {
+function SessionReader({ session, finalOnly, onModeChange, focus, revision }) {
   const [guide, setGuide] = useState(false)
   const [changing, setChanging] = useState(false)
   const [issue, setIssue] = useState('')
@@ -122,6 +124,7 @@ function SessionReader({ session, finalOnly, onModeChange }) {
       if (reading || document.hidden) return
       reading = true
       try {
+        if(session.orphan)return
         const state = await api.inspect(session.provider, session.id)
         if (!active) return
         if (state.revision && revision && state.revision !== revision) {
@@ -145,7 +148,7 @@ function SessionReader({ session, finalOnly, onModeChange }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', poll)
     }
-  }, [session.provider, session.id])
+  }, [session.provider, session.id, session.orphan])
 
   const process = observed?.process
   const worktree = observed?.worktree
@@ -155,33 +158,54 @@ function SessionReader({ session, finalOnly, onModeChange }) {
   const shortRef = worktree?.commit && !worktree.branch ? worktree.commit.slice(0, 12) : ref
   const worktreeLabel = ref && !currentRef ? '会话记录分支' : worktree?.linked ? 'Git worktree' : 'Git 主工作树'
   const updating = observed && Date.now() - lastActivity < 15000
-  return <section className="session-reader" aria-label="会话内容">
+  const [tab,showTab]=useState(()=>localStorage.getItem('notes.tab') ?? (innerWidth>1180?'note':''))
+  const [capture,setCapture]=useState(null)
+  const [source,locate]=useState(null)
+  const markers=React.useContext(Markers)
+  const buttons=useRef(null)
+  const toggle=useRef(null)
+  function setTab(next){
+    showTab(next)
+    localStorage.setItem('notes.tab',next)
+    if(!next)toggle.current?.focus()
+  }
+  useEffect(()=>{
+    if(focus?.key===session.key)showTab('note')
+  },[focus,session.key])
+  function excerpt(text){showTab('note');setCapture({text})}
+  function jump(href){
+    const mode=href.startsWith('#source-f-')
+    if(mode!==finalOnly)onModeChange(mode)
+    if(document.querySelector('.reader-layout')?.clientWidth<830)showTab('')
+    locate({href})
+  }
+  const details=<><dt>来源</dt><dd>{session.providerName}</dd>
+    <dt>状态</dt><dd>{liveLabels[observed?.live]||'未知'}</dd>
+    {session.updatedAt>0&&<><dt>最近更新</dt><dd>{dateFormat.format(session.updatedAt)}</dd></>}
+    {ref&&<><dt>{worktreeLabel}</dt><dd><CopyRef value={ref}/></dd></>}
+
+            <dt>会话 ID</dt><dd><CopyRef value={session.id}/></dd>
+            <dt>会话目录</dt><dd>{session.workspace || '未知工作目录'}</dd>
+            {worktree && <><dt>工作树</dt><dd>{worktree.root}</dd></>}
+            {recorded && recorded !== worktree?.branch && ref !== recorded && <><dt>会话记录分支</dt><dd><CopyRef key={recorded} value={recorded}/></dd></>}
+            {turnLabels[observed?.turn] && <><dt>最近一轮</dt><dd>{turnLabels[observed.turn]}</dd></>}
+            {process && <><dt>进程</dt><dd>{process.kind === 'background' ? '后台会话' : '交互会话'} · {process.alive ? '运行中' : '未运行'}{process.waitingFor && ` · ${process.waitingFor}`}</dd></>}
+</>
+  return <div className="reader-layout">
+  <section className="session-reader" aria-label="会话内容">
     <div className="session-reader-heading">
       <div className="session-reader-title">
-        {window.desk.route&&<>{!session.archived && session.canResume !== false && <button onClick={()=>window.desk.route("resume",{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}>终端继续</button>}
-        {window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(e.message))}>关联清理</button>}
-        {session.workspace&&<button onClick={()=>window.desk.route("git",{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}>Git</button>}</>}
-        {linkError&&<small role="alert">{linkError}</small>}<h2 title={session.title}>{session.title}</h2>
-        <span className="session-live" data-status={observed?.live}>
-          <i className="dot"/>{liveLabels[observed?.live] || (inspectionFailed ? '状态暂不可用' : '正在读取状态…')}
-        </span>
-      </div>
-      <div className="session-reader-context">
-        <span className="session-source"><AgentLogo id={session.provider}/>{session.providerName}</span>
-        {(ref || worktree) && <div className="session-worktree" title={worktree?.root || session.workspace}>
-          <GitBranch size={14}/><span>{worktreeLabel}</span>
-          {worktree?.commit && !worktree.branch && <span>分离 HEAD</span>}
-          {ref && <CopyRef key={ref} value={ref} label={shortRef}/>}
-        </div>}
-        {process?.kind === 'background' && <span className="session-live">{process.alive ? '后台进程运行中' : '后台会话 · 进程未运行'}</span>}
-      </div>
-      <div className="session-reader-controls">
-        <div className="session-view-options" role="group" aria-label="会话消息范围">
-          <button type="button" aria-pressed={finalOnly} onClick={() => onModeChange(true)}>最终消息</button>
-          <button type="button" aria-pressed={!finalOnly} onClick={() => onModeChange(false)}>完整记录</button>
-        </div>
-        {changed && <button className="session-updated" title={updating ? '历史记录有更新' : undefined} onClick={() => { setChanged(false); setTranscriptVersion(value => value + 1) }}><RefreshCw size={13}/>查看新增记录</button>}
-        {session.provider === 'antigravity' ?
+        <AgentLogo id={session.provider} name={session.providerName}/>
+        <h2 title={session.title}>{session.title}</h2>
+        <span className="session-live" data-status={observed?.live}><i className="dot"/>
+          {session.orphan?'仅笔记':liveLabels[observed?.live] || (inspectionFailed?'状态暂不可用':'读取中…')}</span>
+        <div className="reader-actions">
+          {window.desk.route&&!session.archived&&session.canResume!==false&&<button className="resume" title="终端继续" onClick={()=>window.desk.route('resume',{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}><SquareTerminal size={15}/><span>终端继续</span></button>}
+          <details ref={buttons} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape')buttons.current.open=false}}>
+            <summary title="更多操作" aria-label="更多操作"><Ellipsis size={18}/></summary>
+            <div className="session-reader-controls" onClick={()=>buttons.current.open=false}>
+              {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(e.message))}>关联清理</button>}
+              {session.orphan ? <span>仅保留笔记</span> : session.provider === 'antigravity' ?
           <button className="session-updated" aria-expanded={guide} onClick={() => setGuide(!guide)}>如何删除</button> : <>
           <button className="session-updated" disabled={changing} onClick={() => change(session.archived ? 'unarchive' : 'archive')}>
             {session.archived ? <ArchiveRestore size={14}/> : <Archive size={14}/>}
@@ -191,18 +215,23 @@ function SessionReader({ session, finalOnly, onModeChange }) {
             <Trash2 size={14}/>永久删除
           </button>}
         </>}
-        <details className="session-details">
-          <summary>详情<ChevronDown size={13}/></summary>
-          <dl>
-            <dt>会话 ID</dt><dd><CopyRef value={session.id}/></dd>
-            <dt>会话目录</dt><dd>{session.workspace || '未知工作目录'}</dd>
-            {worktree && <><dt>工作树</dt><dd>{worktree.root}</dd></>}
-            {recorded && recorded !== worktree?.branch && ref !== recorded && <><dt>会话记录分支</dt><dd><CopyRef key={recorded} value={recorded}/></dd></>}
-            {turnLabels[observed?.turn] && <><dt>最近一轮</dt><dd>{turnLabels[observed.turn]}</dd></>}
-            {process && <><dt>进程</dt><dd>{process.kind === 'background' ? '后台会话' : '交互会话'} · {process.alive ? '运行中' : '未运行'}{process.waitingFor && ` · ${process.waitingFor}`}</dd></>}
-          </dl>
-        </details>
+
+            </div>
+          </details>
+          <button ref={toggle} title="笔记与详情" aria-expanded={!!tab} onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]&&<b>{markers[session.key]}</b>}</button>
+        </div>
       </div>
+      <div className="session-reader-context">
+        <div className="session-view-options" role="group" aria-label="会话消息范围">
+          <button type="button" aria-pressed={finalOnly} onClick={() => onModeChange(true)}>最终消息</button>
+          <button type="button" aria-pressed={!finalOnly} onClick={() => onModeChange(false)}>完整记录</button>
+        </div>
+        {changed && <button className="session-updated" title={updating ? '历史记录有更新' : undefined} onClick={() => { setChanged(false); setTranscriptVersion(value => value + 1) }}><RefreshCw size={13}/>查看新增记录</button>}
+
+        {window.desk.route&&session.workspace&&<button className="branch-link" title="在分支工具中打开" onClick={()=>window.desk.route('git',{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}><GitBranch size={15}/>{!ref&&'Git'}</button>}
+        {ref&&<CopyRef value={ref} label={shortRef}/>}
+      </div>
+      {linkError&&<small role="alert">{linkError}</small>}
       {guide && <div className="session-delete-guide">
         Antigravity 未提供可核实的会话恢复接口。请在原应用核对完整 ID 后操作，删除会影响关联子会话。
         <div><CopyRef value={session.id}/></div>
@@ -210,11 +239,13 @@ function SessionReader({ session, finalOnly, onModeChange }) {
       </div>}
       {issue && <p className="session-empty error" role="alert">{issue}</p>}
     </div>
-    {session.summaryOnly ? <p className="session-reader-notice">仅找到 Antigravity 会话摘要，当前设备没有可读的本地对话记录。</p> :
+    {session.orphan ? <p className="session-reader-notice">当前列表没有原会话，仍可查看及编辑笔记。</p> : session.summaryOnly ? <p className="session-reader-notice">仅找到 Antigravity 会话摘要，当前设备没有可读的本地对话记录。</p> :
     <Suspense fallback={<div className="session-reader-scroll" aria-busy="true"><p className="session-reader-notice" role="status">正在读取会话内容…</p></div>}>
-      <Transcript key={`${finalOnly}:${transcriptVersion}`} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
+      <Transcript key={`${finalOnly}:${transcriptVersion}:${revision}`} excerpt={excerpt} source={source} clearSource={()=>locate(null)} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
     </Suspense>}
   </section>
+  <Notebook {...{session,tab,setTab,details,capture,jump}} focus={focus?.key===session.key?focus:null}/>
+  </div>
 }
 
 function projectGroups(projects, sessions, grouped) {
@@ -262,12 +293,14 @@ function relativeTime(value, now) {
 }
 
 function SessionRow({ session, selected, selectSession, project }) {
+  const marker=React.useContext(Markers)[session.key]
   const now = React.useContext(TimeContext)
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
   const info = [session.providerName, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
+    {marker!=null&&(marker?<b className="task-count">{marker}</b>:<NotebookPen size={13} aria-label="有笔记"/>)}
     {session.hook?.live === 'waiting' && <CirclePause size={14} color="var(--gold)" aria-label="等待审批或回复"/>}
     {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
     {session.summaryOnly && <small>摘要</small>}
@@ -295,6 +328,10 @@ async function fetchPages(providers, query, firstSearch = false) {
 }
 
 export function HarnessHistory() {
+  const [focus,focusNote]=useState(null)
+  const [todo,setTodo]=useState(false)
+  const [allNotes,setAllNotes]=useState(false)
+  const [fallback,setFallback]=useState(null)
   const [archived, setArchived] = useState(false)
   const [notice, setNotice] = useState('')
   const [catalog, setCatalog] = useState({ providers: [], projects: [] })
@@ -317,6 +354,7 @@ export function HarnessHistory() {
   const receivedProject = useRef(false)
   const viewRevision = useRef(0)
   function changeView(next) {
+    setTodo(false)
     viewRevision.current++
     setView(next)
     window.desk.invoke('list-view',next).catch(e=>setError(ipcMessage(e)))
@@ -335,19 +373,22 @@ export function HarnessHistory() {
   },[])
   useLayoutEffect(()=>{
     const el=scroll.current
-    const key=JSON.stringify([provider,scoped,scope,search])
+    const key=JSON.stringify([provider,scoped,scope,search,todo])
     const saved=positions.current[view]
     el.scrollTop=saved?.key===key ? saved.top : 0
     el.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'})
     return ()=>{positions.current[view]={key,top:el.scrollTop}}
-  },[view,provider,scoped,scope,search])
+  },[view,provider,scoped,scope,search,todo])
 
   const lastListed = useRef(0)
   const catalogRef = useRef(catalog)
   catalogRef.current = catalog
   const pendingJump = useRef(null)
   useEffect(()=>{
-    const onProject=({project,agent,id,initial,fromTray,fromPet})=>{
+    const onProject=({project,agent,id,initial,fromTray,fromPet,focusNote:requested})=>{
+    setTodo(false)
+    setFallback(null)
+    focusNote(requested?{key:agent+':'+id}:null)
     pendingJump.current=null
     invalidatePageRequest()
     setError('')
@@ -380,6 +421,20 @@ export function HarnessHistory() {
   }, [])
   const moreRequest = useRef(0)
   const query = search.trim().toLocaleLowerCase()
+  const notes=useNotebooks(query)
+  const matchingNotes=notes.rows.filter(row=>(!provider||provider===row.provider)&&(!scoped||workspaceKey(scope)===workspaceKey(row.workspace)))
+  function openNote(row,pos){
+    const key=row.provider+':'+row.id
+    pendingJump.current=null
+    setFallback({...row,key,providerName:row.provider,summaryOnly:true,orphan:true,canResume:false})
+    if(!sessions.some(s=>s.key===key)){
+      window.desk.invoke('locate',row.provider,row.id).then(found=>{
+        if(found?.id===row.id)setFallback(prev=>prev?.key===key?{...found,key,provider:row.provider,providerName:row.provider}:prev)
+      }).catch(()=>{}) // The note remains available even after the source was deleted.
+    }
+    setSelectedKey(key)
+    focusNote({key,pos})
+  }
   const codexReady = catalog.providers.some(entry => entry.id === 'codex' && entry.status === 'ready')
   const matchingProviders = catalog.providers.filter(entry => !provider || entry.id === provider)
   const currentSearch = searched?.query === query && searched.provider === provider && searched.revision === revision ? searched : null
@@ -487,7 +542,7 @@ export function HarnessHistory() {
   const namedGroups = groups.filter(group => group.named)
   const directoryGroups = groups.filter(group => !group.named)
   const shown = groups.flatMap(group => group.sessions)
-  const selected = shown.find(session => session.key === selectedKey)
+  const selected = sessions.find(session => session.key === selectedKey) || (fallback?.key===selectedKey?fallback:null)
   const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
   const timeline = view === 'recent' ? groups.flatMap(g=>g.sessions.map(session=>({session,project:g.name})))
     .sort((a,b)=>(b.session.updatedAt || 0)-(a.session.updatedAt || 0)) : []
@@ -519,6 +574,7 @@ export function HarnessHistory() {
   }), [])
 
   function toggleArchive() {
+    setTodo(false);setFallback(null)
     pendingJump.current=null
     setArchived(!archived)
     if (provider === 'antigravity') setProvider('')
@@ -531,6 +587,7 @@ export function HarnessHistory() {
   }
 
   function chooseProvider(id) {
+    setFallback(null)
     pendingJump.current=null
     if (id === provider && !scoped && !search) return
     if (!busy && Date.now() - lastListed.current > 12000) refresh()
@@ -558,6 +615,7 @@ export function HarnessHistory() {
   }
 
   function selectSession(key) {
+    setFallback(null);focusNote(null)
     pendingJump.current=null
     setSelectedKey(key)
     setNotice('')
@@ -572,7 +630,7 @@ export function HarnessHistory() {
       toggle={() => setOpened(previous => ({ ...previous, [id]: !expanded }))}/>
   }
 
-  return <section className="harness-history" aria-label="本机会话">
+  return <Markers.Provider value={notes.markers}><section className="harness-history" aria-label="本机会话">
       <section className="session-list" aria-label="会话列表">
         <div className="session-list-heading">
           <div className="harness-heading"><h1><img alt="" src={brand} width="25" height="25"/>{archived ? '已归档' : '本机会话'}</h1>
@@ -580,7 +638,7 @@ export function HarnessHistory() {
               {archived ? <ArchiveRestore size={16}/> : <Archive size={16}/>}
             </button>
             <button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button></div>
-          <label className="session-search"><Search size={15}/><input type="search" aria-label="搜索项目和会话" placeholder="搜索项目或会话" maxLength={300} value={search} onChange={event => { invalidatePageRequest(); setSearch(event.target.value) }}/></label>
+          <label className="session-search"><Search size={15}/><input type="search" aria-label="搜索项目和会话" placeholder="搜索项目、会话或笔记" maxLength={300} value={search} onChange={event => { invalidatePageRequest(); setSearch(event.target.value) }}/></label>
           {scope && <div className="session-scope" role="group" aria-label="项目范围">
             <button aria-pressed={!scoped} onClick={() => setScoped(false)}>全部项目</button>
             <button title={scope} aria-pressed={scoped} onClick={() => setScoped(true)}><Folder size={13}/>{shortWorkspace(scope)}</button>
@@ -593,22 +651,30 @@ export function HarnessHistory() {
               <span className="compact-name">{entry.id === 'claude' ? 'Claude' : entry.name}</span>
             </button>)}
           </div>}
+          <div className="view-strip">
           <div className="session-views" role="group" aria-label="会话视图">
-            <button aria-pressed={view==='projects'} onClick={()=>changeView('projects')}><Folders size={14}/>按项目</button>
-            <button aria-pressed={view==='recent'} onClick={()=>changeView('recent')}><Clock3 size={14}/>最近更新</button>
+            <button aria-pressed={!todo&&view==='projects'} onClick={()=>changeView('projects')}><Folders size={14}/>按项目</button>
+            <button aria-pressed={!todo&&view==='recent'} onClick={()=>changeView('recent')}><Clock3 size={14}/>最近更新</button>
+          </div>
+          <button className="todo-toggle" aria-label="跨会话待办" title="跨会话待办" aria-pressed={todo} onClick={()=>{setAllNotes(false);setTodo(!todo)}}><ListChecks size={16}/>{matchingNotes.reduce((n,x)=>n+x.items.filter(t=>!t.done).length,0)}</button>
           </div>
         </div>
         <TimeContext.Provider value={now}>
         <div ref={scroll} className="session-list-scroll" aria-busy={busy || searching || moreBusy}>
           {notice && <p className="session-empty" role="status">{notice}</p>}
           {error && <p className="session-empty error" role="alert">{error}</p>}
+          {notes.error&&<p role="alert">{notes.error}</p>}
+          {todo&&<div className="session-views note-views"><button aria-pressed={!allNotes} onClick={()=>setAllNotes(false)}>未完成</button><button aria-pressed={allNotes} onClick={()=>setAllNotes(true)}>全部笔记</button></div>}
+          {todo&&allNotes&&!matchingNotes.length&&<p className="session-empty">没有找到笔记。</p>}
+          {(todo||query)&&<NoteResults rows={matchingNotes} todo={todo&&!allNotes} open={openNote} toggle={notes.toggle} logo={id=><AgentLogo id={id}/>}/>}
+          {!todo&&<>
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
           {view==='recent' && timeline.length>0 && <section className="session-recent" aria-label="最近更新的会话">
             {timeline.slice(0,end).map(({session,project})=><SessionRow key={session.key} session={session} project={project} selected={selected} selectSession={selectSession}/>)}
             {timeline.length>end && <button className="session-expand" onClick={()=>setVisibleCount(end+60)}>展开更多 · 还有 {timeline.length-end} 条</button>}
           </section>}
           {searching && <p className="session-empty" role="status">正在搜索会话…</p>}
-          {!groups.length && !searching && <p className="session-empty" role="status">{busy ? '正在检测 Harness 并读取项目…' : query ? (remaining.length ? '当前范围暂无匹配。' : '没有匹配的项目或会话。') : '暂无会话。'}</p>}
+          {!groups.length && !(query&&matchingNotes.length) && !searching && <p className="session-empty" role="status">{busy ? '正在检测 Harness 并读取项目…' : query ? (remaining.length ? '当前范围暂无匹配。' : '没有匹配的项目或会话。') : '暂无会话。'}</p>}
           {view==='projects' && namedGroups.length > 0 && <section className="session-projects" aria-label="项目">{namedGroups.map(renderGroup)}</section>}
           {view==='projects' && directoryGroups.length > 0 && <details key={query ? 'search-directories' : 'directories'} className="session-directories" open={!!query || !namedGroups.length || directoryGroups.some(g=>g.sessions.includes(selected))}>
             <summary>其他工作目录 <small>{directoryGroups.length}</small></summary>
@@ -617,14 +683,15 @@ export function HarnessHistory() {
           {pageError && <p className="session-empty error" role="alert">{pageError}</p>}
           {timeline.length <= end && remaining.length > 0 && !searching && <div className="session-load-more"><button className="secondary" disabled={busy || moreBusy} onClick={loadMore}>
             {moreBusy ? '正在读取…' : pageError ? '重试' : query ? '搜索更早的会话' : '加载更早会话'}</button></div>}
+          </>}
         </div>
         </TimeContext.Provider>
         {catalog.providers.length > 0 && <div className="session-list-footer" title={matchingProviders.map(entry => [entry.name, entry.version, entry.message].filter(Boolean).join(' ')).join('\n')}>
-          {['claude','codex'].includes(provider) && !archived && <AgentHooks key={provider} agent={provider}/>}
+          {['claude','codex','antigravity'].includes(provider) && !archived && <AgentHooks key={provider} agent={provider}/>}
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={`${selected.key}:${revision}`} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
-  </section>
+  </section></Markers.Provider>
 }

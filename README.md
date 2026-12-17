@@ -62,13 +62,22 @@ node cli.cjs read --agent antigravity --id "会话ID" --final --json
 
 TUI 按 `g` 选择 Antigravity，回车从最新一页打开。CLI 使用 `read --latest` 读取最新一页，继续使用该选项并传入 `--cursor` 可读取更早内容。省略 `--latest` 时保留原有从头读取的脚本行为。项目筛选保留原始工作树路径，以便在原位置继续会话。
 
+### 会话笔记
+
+- 打开 Codex、Claude Code 或 Antigravity 会话，点右上角的侧栏按钮，在「笔记」和「详情」之间切换。右栏可拖动，窄窗口中覆盖阅读区。Git 分支可以复制，归档和关联清理位于更多菜单。
+- 消息悬停时可以摘录全文或选中的部分，也可加入待办。「回到原文」会按需读取历史页。原文不可用或存在歧义时保留摘录。只有摘要的会话也可以记笔记。
+- Markdown 自动保存。编辑时用 Ctrl + V 粘贴截图，或上传 PNG、JPEG、WebP（每张最多 8 MB）。Ctrl + Enter 返回预览。行首输入 `[ ]` 可创建任务，代码和引用不计为个人待办。
+- 左栏列表勾选图标打开跨会话待办，勾选会回写原笔记。「全部笔记」可查看已完成或已失去原会话的记录。搜索栏也匹配笔记文本。
+- 数据保存在 `~/.config/hmck/harness-sessions/notes/<会话键>/`，包含 `note.md`、`session.json`、`assets/`。会话键由 Agent 类型及原生会话 ID 计算。独立版与插件共享笔记。正文以本地明文存储，每篇最多 1 MB。归档、删除会话以及清理工作树均保留笔记和图片。请将需要保密的笔记目录纳入本机访问控制与备份范围。
+- 砚青已开启且收到本轮结束事件时，点击提醒可直接进入笔记。全部勾选后不再附加待办提示，普通完成和失败通知独立保留。没有任务的文字或图片笔记可标记已阅。
+
 ### 砚青会话提醒
 
 在 Harness Desk 中启用桌面助手和会话插件。收到提问、授权请求、本轮结束或执行失败的气泡后，点击即可在会话插件中阅读对应会话。请在原 Agent 中答复或审批。执行失败以轮次结果为准，单次工具失败不会触发整轮失败提醒。中断会单独标识。
 
 - **Claude Code** 在左栏选择 Claude Code，点「安装状态 Hook」并确认。需要本机 Node.js。按 [Claude Code Hooks](https://code.claude.com/docs/en/hooks) 合并 `$CLAUDE_CONFIG_DIR/settings.json`（默认 `~/.claude/settings.json`），已有文件会备份为 `settings.json.hmck-*.bak`。用 `/hooks` 核对后开启新会话。可从同一处移除，仅注销本工具的配置。
 - **Codex** 按下方说明启用。砚青启用时，会话插件还会只读查询近期轮次的状态与时间，补充失败、结束及中断信号。索引不可用时仍可接收 Hook 事件。
-- 本地 Hook 按会话保存最新状态，Windows 目录为 `%LOCALAPPDATA%/hmck/harness-sessions/{claude,codex}-events`。快照不含正文、命令或报错内容，不会批准操作。提醒取决于 Agent 版本及实际发出的事件，Antigravity 暂不接入。
+- 本地 Hook 按会话保存最新状态，Windows 目录为 `%LOCALAPPDATA%/hmck/harness-sessions/{claude,codex,antigravity}-events`。快照不含正文、命令或报错内容，不会批准操作。提醒取决于 Agent 版本及实际发出的事件，Antigravity 可在侧栏手动安装 [Stop Hook](https://antigravity.google/docs/hooks/)，写入前确认并备份 ~/.gemini/config/hooks.json。只接收带根会话 ID 且完全空闲的主会话结束事件。旧版缺少字段时仍可使用应用内待办。
 
 ### 可选的 Codex 状态 Hook
 

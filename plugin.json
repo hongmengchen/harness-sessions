@@ -32,7 +32,11 @@
     "locate",
     "session.associations",
     "session.check",
-    "session.signals"
+    "session.signals",
+    "notebook",
+    "session.reminder",
+    "antigravity-hooks",
+    "session.announced"
   ],
   "contributes": {
     "label": "会话",
@@ -44,7 +48,11 @@
       "harness-change",
       "codex-hooks",
       "claude-hooks",
-      "session.check"
+      "session.check",
+      "notebook",
+      "antigravity-hooks",
+      "session.announced",
+      "session.reminder"
     ],
     "events": [
       "project"

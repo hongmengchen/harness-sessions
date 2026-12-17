@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Activity, ChevronUp, ChevronRight, FileCode2 } from 'lucide-react'
+import { BookmarkPlus, ListPlus, Activity, ChevronUp, ChevronRight, FileCode2 } from 'lucide-react'
 
 import { api } from './api.js'
 const markdownPlugins = [remarkGfm]
@@ -61,12 +61,55 @@ function transcriptGroups(messages) {
     if (!blocks.length) continue
     const previous = groups.at(-1)
     if (message.role === 'activity' && previous?.role === 'activity') previous.blocks.push(...blocks)
-    else groups.push({ role: message.role, blocks })
+    else groups.push({ role: message.role, blocks, sourceId:message.sourceId })
   }
   return groups
 }
 
-export default memo(function Transcript({ provider, id, finalOnly }) {
+async function fingerprint(message) {
+  const data=new TextEncoder().encode(JSON.stringify([message.role,message.sourceId,message.blocks.map(b=>b.text)]))
+  const digest=await crypto.subtle.digest('SHA-256',data)
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+}
+
+export default memo(function Transcript({ provider, id, finalOnly, excerpt, source, clearSource }) {
+  const [notice,report]=useState('')
+  const [back,returnTo]=useState(null)
+  const [target,go]=useState(null)
+  const saved=useRef(null)
+  const locating=useRef(null)
+  async function extract(event,message,task){
+    const el=event.currentTarget.closest('article')
+    const selection=window.getSelection()
+    const selected=selection.rangeCount && el.contains(selection.anchorNode) && el.contains(selection.focusNode)
+    const raw=(selected&&selection.toString().trim())||message.blocks.map(b=>b.text).join('\n\n').trim()
+    const hash=await fingerprint(message)
+    if(!el.isConnected)return
+    const ref='[回到原文](#source-'+(finalOnly?'f':'a')+'-'+hash+')'
+    const prefix=task?'- [ ] '+raw.replace(/\s+/g,' ')+' ':raw.split('\n').map(line=>'> '+line).join('\n')+'\n\n'
+    excerpt(prefix+ref)
+  }
+  useLayoutEffect(()=>{
+    const el=viewport.current
+    function remember(){
+      const top=el.getBoundingClientRect().top
+      const item=[...el.querySelectorAll('article')].find(a=>a.getBoundingClientRect().bottom>top)
+      saved.current={item,offset:item?.getBoundingClientRect().top-top,bottom:el.scrollHeight-el.clientHeight-el.scrollTop<3}
+    }
+    let width=el.clientWidth
+    const observer=new ResizeObserver(()=>{
+      if(width===el.clientWidth)return
+      width=el.clientWidth
+      const s=saved.current
+      if(s?.bottom)el.scrollTop=el.scrollHeight
+      else if(s?.item?.isConnected)el.scrollTop+=s.item.getBoundingClientRect().top-el.getBoundingClientRect().top-s.offset
+      remember()
+    })
+    observer.observe(el)
+    el.addEventListener('scroll',remember,{passive:true})
+    return ()=>{observer.disconnect();el.removeEventListener('scroll',remember)}
+  },[])
+
   const viewport=useRef(null)
   const anchor=useRef(null)
   const [request, setRequest] = useState({ cursor: null })
@@ -102,8 +145,53 @@ export default memo(function Transcript({ provider, id, finalOnly }) {
     setRequest({ cursor })
   }
 
+  useEffect(()=>{
+    if(!source||busy||error||source===locating.current||source.href.startsWith('#source-f-')!==finalOnly)return
+    locating.current=source
+    let cancelled=false
+    const el=viewport.current
+    const snapshot={messages,next,top:el.scrollTop}
+    async function seek(){
+      let page=back?{messages:back.messages,cursor:back.next}:{messages,cursor:next}
+      const seen=new Set()
+      let found=null
+      report('正在定位原文…')
+      while(!cancelled){
+        const groups=transcriptGroups(page.messages)
+        for(const [i,m] of groups.entries()){
+          if(m.role==='activity'||!source.href.endsWith(await fingerprint(m)))continue
+          if(found)throw Error('多条消息内容相同，请根据摘录核对原文。')
+          found={...page,index:i}
+        }
+        if(page.cursor==null || found && groups[found.index]?.sourceId)break
+        if(seen.has(page.cursor))throw Error('历史分页已变化，请刷新后重试。')
+        seen.add(page.cursor)
+        if(cancelled)return
+        page=await api.read(provider,id,page.cursor,finalOnly)
+      }
+      if(cancelled)return
+      if(!found)throw Error('未找到原文，摘录仍保留在笔记中。')
+      returnTo(back||snapshot)
+      setMessages(found.messages);setNext(found.cursor)
+      go({index:found.index});report('')
+    }
+    seek().catch(e=>{if(!cancelled)report(e.message)}).finally(()=>{if(!cancelled)clearSource()})
+    return ()=>{cancelled=true}
+  },[source,busy,error,finalOnly])
+  useLayoutEffect(()=>{
+    if(!target)return
+    const el=viewport.current
+    if(target.top!=null){el.scrollTop=target.top;return}
+    const item=el.querySelector('[data-index="'+target.index+'"]')
+    item?.scrollIntoView({block:'center'})
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)item?.animate([{background:'var(--tint)'},{background:'transparent'}],{duration:1800})
+  },[target])
   const groups = transcriptGroups(messages)
   return <div ref={viewport} className="session-reader-scroll" tabIndex={0} aria-label="会话消息" aria-busy={busy}>
+    {(notice||back)&&<div className="source-status" role="status">{notice}
+      {back&&<button onClick={()=>{setMessages(back.messages);setNext(back.next);go({top:back.top});returnTo(null);report('')}}>返回阅读位置</button>}
+      {notice&&<button onClick={()=>{clearSource();report('')}}>关闭</button>}
+    </div>}
     <div className="transcript-flow">
       {(busy || error || next!==null) && <div className="history-prepend">
       {error && <div className="session-reader-notice"><p className="error" role="alert">{error}</p><button className="secondary" onClick={() => load(request.cursor)}>重试</button></div>}
@@ -112,7 +200,11 @@ export default memo(function Transcript({ provider, id, finalOnly }) {
       </div>}
       {groups.map(({ role, blocks }, index) => role === 'activity'
         ? <MessageActivity key={groups.length-index} blocks={blocks}/>
-        : <article className={`session-message ${role}`} key={groups.length-index} aria-label={role === 'user' ? '用户' : '助手'}>
+        : <article data-index={index} className={`session-message ${role}`} key={groups.length-index} aria-label={role === 'user' ? '用户' : '助手'}>
+          <div className="message-excerpt" onMouseDown={e=>e.preventDefault()}>
+            <button onClick={e=>extract(e,groups[index],false)}><BookmarkPlus size={13}/>摘到笔记</button>
+            <button title="添加为待办" onClick={e=>extract(e,groups[index],true)}><ListPlus size={15}/></button>
+          </div>
           {blocks.map((block, blockIndex) => <MessageMarkdown key={blockIndex} text={block.text}/>)}
         </article>)}
       {!busy && !error && !groups.length && <p className="session-reader-notice">{finalOnly ? '这段会话暂无已确认的最终消息。' : '这段会话暂无可显示的内容。'}</p>}

@@ -173,7 +173,11 @@ function createAntigravity(base, storage) {
   async function read(id, cursor, finalOnly, latest) {
     const file = records.get(id)?.file
     if (!file) throw Error('Antigravity 只提供了摘要，未找到本地可读的对话记录。')
-    if(latest) return readJsonTail(file,cursor,row=>message(row,finalOnly),finalOnly?20:40)
+    if(latest) return readJsonTail(file,cursor,row=>{
+      const item=message(row,finalOnly)
+      const sourceId=row.stepId||row.step_id||row.timestamp
+      return item && typeof sourceId==='string'?{...item,sourceId}:item
+    },finalOnly?20:40)
     return readPage(file, cursor, finalOnly)
   }
   async function revision(id) {
