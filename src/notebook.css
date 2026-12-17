@@ -1,0 +1,74 @@
+.reader-layout{position:relative;display:flex;container:reader / inline-size;min-height:0;min-width:0}
+.reader-layout .session-reader{flex:1;container:transcript / inline-size}
+.reader-layout .session-reader-heading{padding:12px 19px 10px;background:var(--base)}
+.reader-layout .session-reader-title{justify-content:flex-start;gap:9px}
+.reader-layout h2{font-size:15px}
+.reader-layout .session-reader-context{gap:8px;margin:9px 0 0;flex-wrap:nowrap}
+.reader-actions,.reader-actions button,.reader-actions summary,.branch-link,.message-excerpt,.message-excerpt button,.notebook button,.note-tools,.notebook header,.notebook footer,.view-strip,.todo-toggle,.note-results small,.note-results section>div{display:flex;align-items:center;gap:6px}
+.reader-actions{margin-left:auto;flex:none;gap:4px}
+.reader-actions button,.reader-actions summary,.branch-link,.message-excerpt button,.notebook button,.source-status button,.note-results button,.todo-toggle{
+  color:var(--muted);background:none;border:1px solid transparent;border-radius:6px;padding:5px 7px;font-size:12px;cursor:pointer
+}
+.reader-actions button:hover,.reader-actions summary:hover,.branch-link:hover,.message-excerpt button:hover,.notebook button:hover,.note-results button:hover,.todo-toggle:hover,.source-status button:hover{background:var(--raised);color:var(--ink)}
+.reader-actions .resume{color:var(--ink);border-color:var(--line)}
+.reader-actions button[aria-expanded=true],.todo-toggle[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+.reader-actions details{position:relative}
+.reader-actions summary{list-style:none}
+.reader-actions .session-reader-controls{position:absolute;top:34px;right:0;z-index:5;display:grid;gap:3px;min-width:136px;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 7px 25px #0002}
+.reader-actions .session-reader-controls button{color:var(--ink)}
+.reader-actions .session-reader-controls .session-delete{color:var(--warn)}
+.reader-layout .session-view-options{flex:none}
+.reader-layout .session-ref-value{border:none;background:none;padding:3px;color:var(--muted)}
+.reader-layout .session-ref-value:hover{color:var(--accent);background:var(--tint)}
+.reader-layout .session-reader-scroll{padding:18px clamp(15px,4cqw,58px) 42px}
+.reader-layout .transcript-flow{gap:30px}
+.session-message{position:relative}
+.message-excerpt{position:absolute;right:0;top:-25px;opacity:0;background:var(--base);border-radius:6px;gap:1px}
+.message-excerpt button{padding:2px 5px;color:var(--accent);font-size:11px}
+.session-message:hover .message-excerpt,.message-excerpt:focus-within{opacity:1}
+.source-status{position:sticky;z-index:2;top:0;background:var(--panel);text-align:center;border-radius:8px;color:var(--accent);font-size:12px}
+.notebook:not([hidden]){display:flex}
+.notebook{flex-direction:column;min-width:0;position:relative;width:min(var(--note-width),46%);background:var(--panel);border-left:1px solid var(--line)}
+.notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:12px}
+.notebook header button{height:100%;border:0;border-radius:0;border-bottom:2px solid transparent;padding-inline:6px;font-size:13px}
+.notebook header button[aria-pressed=true]{border-color:var(--accent);color:var(--ink);font-weight:600}
+.notebook header button:last-child,.notebook footer>:last-child,.note-tools span{margin-left:auto}
+.note-views{margin:0 6px 8px}
+.notebook b,.task-count{font-size:11px;color:var(--accent);background:var(--tint);padding:0 5px;border-radius:5px}
+.note-tools{padding:10px 12px 8px;gap:3px}
+.note-tools span{margin:0 auto 0 4px;font-size:12px;color:var(--muted)}
+.note-tools button:last-child,.notebook button.original{color:var(--accent)}
+.notebook progress{width:calc(100% - 34px);margin:0 17px 5px;height:3px;appearance:none;border:0}
+.notebook progress::-webkit-progress-bar{background:var(--line)}
+.notebook progress::-webkit-progress-value{background:var(--accent)}
+.notebook textarea,.note-scroll{flex:1;min-height:0;overflow:auto;padding:16px 19px 28px}
+.notebook textarea{resize:none;background:var(--base);border:0;color:var(--ink);font:14px/1.8 Consolas,'Microsoft YaHei UI',monospace;outline:0}
+.note-scroll .note-preview{font-size:14px;user-select:text}
+.note-preview img{display:block;max-width:100%;height:auto;border-radius:5px}
+.note-preview blockquote{border-left:2px solid var(--accent);padding:8px 12px;margin:12px 0 0;background:var(--tint);font-size:13px}
+.note-preview pre,.note-preview table{overflow-x:auto;display:block}
+.note-preview ul{padding-left:19px}
+.note-task{list-style:none;margin-left:-19px}
+.note-task input,.note-results input{margin:0 7px 0 0;accent-color:var(--accent);vertical-align:middle;cursor:pointer}
+.note-task[data-done=true]{color:var(--muted);text-decoration:line-through}
+.notebook .original{display:inline-flex;padding:0 3px;text-decoration:none}
+.notebook .note-empty{width:100%;padding:32px 4px;flex-direction:column;gap:10px;color:var(--ink);font-size:14px}
+.note-empty small,.note-empty svg{color:var(--muted)}
+.notebook footer{min-height:42px;padding:6px 15px;justify-content:space-between;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+.note-resize{position:absolute;width:8px;left:-4px;top:0;height:100%;cursor:col-resize;touch-action:none}
+.note-resize:hover{border-left:2px solid var(--accent)}
+.notebook dl{padding:8px 17px;overflow:auto;margin:0;font-size:13px}
+.notebook dd{margin:3px 0 15px;overflow-wrap:anywhere;user-select:text}
+.notebook dt,.note-results h4{margin:14px 0 5px;color:var(--muted);font-size:12px}
+.note-error{padding:8px 15px;color:var(--warn);font-size:12px}
+.view-strip{gap:4px;container:views / inline-size;margin-top:9px}
+.view-strip .session-views{flex:1;margin:0}
+.todo-toggle{padding:6px 5px}
+.note-results{padding:0 7px}
+.note-results button{text-align:left;min-width:0;color:var(--ink);flex:1;overflow-wrap:anywhere;font-size:13px}
+.note-results small{font-size:12px;line-height:1.8;color:var(--muted);overflow:hidden;white-space:nowrap}
+.note-results h4{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.note-results input{margin-right:0}
+@container views (max-width:222px){.session-views button svg{display:none}.session-views button{font-size:11px}.todo-toggle{padding:3px}}
+@container reader (max-width:829px){.notebook{position:absolute;inset:0 0 0 auto;width:min(100%,var(--note-width));box-shadow:-7px 0 24px #0002;z-index:6}}
+@container transcript (max-width:540px){.resume span,.session-reader-title .agent-logo{display:none}.reader-layout .session-reader-heading{padding:8px}.reader-layout .session-reader-context{flex-wrap:wrap}.reader-actions{gap:0}.reader-actions button,.reader-actions summary{padding:4px}.session-reader-title .session-live{max-width:60px}}
