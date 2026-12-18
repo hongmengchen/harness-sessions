@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, Code2, GripVertical, ImagePlus, Link2, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
+import {Check, Code2, GripVertical, ImagePlus, Link2, ListPlus, PanelLeftOpen, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
 import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
@@ -261,7 +261,7 @@ function NoteLinks({session,note,candidates=[],searchSessions,openSession,prepar
   </section>
 }
 
-export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession}){
+export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession,contentVisible,expandContent,showContent}){
   const key=session.key
   const [note,setNote]=useState(null)
   const [body,display]=useState('')
@@ -504,16 +504,18 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();switchView(!edit,true)}
     }}
     onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){if(tab==='links'){selectTab('note');tabButtons.current.note?.focus()}else setTab('')}}}>
-    <div className="note-resize" role="separator" aria-label="调整笔记宽度" tabIndex={0} aria-orientation="vertical"
+    <div className="note-resize" role="separator" aria-label="调整笔记宽度" hidden={!contentVisible} tabIndex={0} aria-orientation="vertical"
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))size(innerWidth-e.clientX)}}
       onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight')size(width+(e.key==='ArrowLeft'?16:-16))}}/>
     <header>
+      {!contentVisible&&<button ref={expandContent} className="show-session-content" title="展开会话内容" aria-label="展开会话内容" aria-controls="session-content" aria-expanded="false" onClick={showContent}><PanelLeftOpen size={16}/></button>}
       <div role="tablist" aria-label="会话侧栏" onKeyDown={tabKey}>
         <button id="note-tab-note" ref={el=>{tabButtons.current.note=el}} role="tab" aria-selected={tab==='note'} aria-controls="note-panel-note" tabIndex={tab==='note'?0:-1} onClick={()=>selectTab('note')}><NotebookPen size={15}/>笔记{items.length>done&&<b>{items.length-done}</b>}</button>
         <button id="note-tab-links" ref={el=>{tabButtons.current.links=el}} role="tab" aria-selected={tab==='links'} aria-controls="note-panel-links" tabIndex={tab==='links'?0:-1} onClick={()=>selectTab('links')}><Link2 size={14}/>关联{note?.sessions?.length>1&&<b>{note.sessions.length}</b>}</button>
         <button id="note-tab-details" ref={el=>{tabButtons.current.details=el}} role="tab" aria-selected={tab==='details'} aria-controls="note-panel-details" tabIndex={tab==='details'?0:-1} onClick={()=>selectTab('details')}>详情</button>
       </div>
+      {!contentVisible&&<span className="notebook-session-title" title={session.title}>{session.title}</span>}
       <button title="收起右栏" onClick={()=>setTab('')}><PanelRightClose size={16}/></button>
     </header>
     {error&&<div role="alert" className="note-error">{error}

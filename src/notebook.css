@@ -1,5 +1,6 @@
 .reader-layout{position:relative;display:flex;container:reader / inline-size;min-height:0;min-width:0}
 .reader-layout .session-reader{flex:1;container:transcript / inline-size}
+.reader-layout .session-reader[hidden]{display:none}
 .reader-layout .session-reader-heading{padding:12px 19px 10px;background:var(--base)}
 .reader-layout .session-reader-title{justify-content:flex-start;gap:9px}
 .reader-layout h2{font-size:15px}
@@ -34,6 +35,10 @@
 .notebook header button{height:100%;border:0;border-radius:0;border-bottom:2px solid transparent;padding-inline:6px;font-size:13px}
 .notebook header [role=tab][aria-selected=true]{border-color:var(--accent);color:var(--ink);font-weight:600}
 .notebook header>button:last-child,.notebook footer>:last-child,.note-tools span{margin-left:auto}
+.reader-layout[data-content-visible=false] .notebook:not([hidden]){position:relative;inset:auto;flex:1;width:auto;border-left:0;box-shadow:none}
+.notebook .notebook-session-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto;color:var(--muted);font-size:12px}
+.notebook header .notebook-session-title+button{margin-left:0}
+.notebook header .show-session-content{flex:none;color:var(--accent)}
 .notebook-content:not([hidden]){display:flex}
 .notebook-content{flex:1;min-height:0;flex-direction:column}
 .note-views{margin:0 6px 8px}
