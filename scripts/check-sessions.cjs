@@ -208,6 +208,65 @@ app.whenReady().then(async()=>{
    await delay(40)
    await wc.insertText(value)
  }
+ // Read mode keeps a clicked Markdown location without permitting typing.
+ const caretNote='开头\n\n前缀 **重点文字** 后缀\n\n- [ ] 任务'
+ await write(caretNote)
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body!==caretNote;i++)await delay(50)
+ await click('.note-tools button:last-child')
+ await wait('!!document.querySelector(".note-preview [data-note-from]")')
+ const caretPoint=await js(`(()=>{
+   const span=[...document.querySelectorAll('.note-preview [data-note-from]')].find(el=>el.textContent==='重点文字')
+   span.scrollIntoView({block:'center'});const range=document.createRange()
+   range.setStart(span.firstChild,2);range.setEnd(span.firstChild,3)
+   const r=range.getBoundingClientRect();return {x:Math.round(r.left+1),y:Math.round(r.top+r.height/2)}
+ })()`)
+ wc.sendInputEvent({type:'mouseMove',...caretPoint})
+ wc.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...caretPoint})
+ wc.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...caretPoint})
+ await wait('!!document.querySelector("[data-note-caret]")')
+ assert.ok(await js('document.activeElement.matches(".note-scroll")'),'click focuses the read-only note')
+ assert.ok(await js(`(()=>{const r=document.querySelector('[data-note-caret]').getBoundingClientRect();return Math.abs(r.left-${caretPoint.x})<5&&r.height>0})()`),'read-only caret appears at the clicked character')
+ if(process.env.SESSION_PREVIEW)fs.writeFileSync(process.env.SESSION_PREVIEW.replace('.png','-read-caret.png'),(await wc.capturePage()).toPNG())
+ await wc.insertText('不可修改')
+ await delay(300)
+ assert.equal((await notes('get',noteSession)).body,caretNote,'typing in read mode does not change the note')
+ assert.ok(!await js(`document.querySelector('.note-preview').textContent.includes('不可修改')`),'read mode does not mutate the displayed text')
+ await js(`document.querySelector('.note-scroll').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,isComposing:true,bubbles:true}))`)
+ assert.ok(await js(`!!document.querySelector('.note-preview')`),'composition does not trigger the editing shortcut')
+ await press('Enter',['control'])
+ await wait('document.activeElement?.classList.contains("cm-content")')
+ await wc.insertText('★')
+ await press('S',['control'])
+ for(let i=0;i<70&&(await notes('get',noteSession)).body===caretNote;i++)await delay(50)
+ assert.equal((await notes('get',noteSession)).body,caretNote.replace('重点文字','重点★文字'),'editing resumes at the clicked rendered position')
+ for(const test of [
+   {body:'转义 \\* 与 &amp; 中文字符',rendered:'转义 * 与 & 中文字符',before:'文字'},
+   {body:'普通 😀中文落点',rendered:'普通 😀中文落点',before:'文'},
+   {body:'说明\n\n```js\nconst value = 42\n```',rendered:'const value = 42',before:'lue'},
+   {body:'代码\n\n```js\nconst s = "\\* &amp;"\n```',rendered:'const s = "\\* &amp;"',before:'amp;'},
+   {body:Array.from({length:40},(_,i)=>'段落 '+i).join('\n\n')+'\n\n长文末尾定位',rendered:'长文末尾定位',before:'定位'}
+ ]){
+   await write(test.body);await press('S',['control'])
+   for(let i=0;i<70&&(await notes('get',noteSession)).body!==test.body;i++)await delay(50)
+   await click('.note-tools button:last-child')
+   await wait('!!document.querySelector(".note-preview [data-note-from]")')
+   const point=await js(`(()=>{
+     const span=[...document.querySelectorAll('.note-preview [data-note-from]')].find(el=>el.textContent.includes(${JSON.stringify(test.rendered)}))
+     span.scrollIntoView({block:'center'});const index=span.textContent.indexOf(${JSON.stringify(test.before)})
+     const range=document.createRange();range.setStart(span.firstChild,index);range.setEnd(span.firstChild,index+1)
+     const r=range.getBoundingClientRect();return {x:Math.round(r.left+1),y:Math.round(r.top+r.height/2)}
+   })()`)
+   wc.sendInputEvent({type:'mouseMove',...point})
+   wc.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point})
+   wc.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point})
+   await wait('!!document.querySelector("[data-note-caret]")')
+   assert.ok(await js(`(()=>{const r=document.querySelector('[data-note-caret]').getBoundingClientRect();return Math.abs(r.left-${point.x})<5&&Math.abs(r.top-${point.y})<30})()`),'caret stays at the clicked position when scrolled')
+   await press('Enter',['control']);await wait('document.activeElement?.classList.contains("cm-content")')
+   await wc.insertText('★');await press('S',['control'])
+   for(let i=0;i<70&&(await notes('get',noteSession)).body===test.body;i++)await delay(50)
+   assert.equal((await notes('get',noteSession)).body,test.body.replace(test.before,'★'+test.before),'source position survives Markdown rendering: '+test.body)
+ }
  await write('## 阶段决定\n\n先做 **本地验证**，审查前不合并。\n\n[ ] 核对凭据\n\n- [x] 完成第一步\n\n> - [ ] 引用中的示例\n\n```md\n- [ ] 代码中的示例\n```\n\n| 阶段 | 状态 |\n| --- | --- |\n| 设计 | 待办 |')
  const savesBeforeShortcut=saves
  await press('S',['control'])
