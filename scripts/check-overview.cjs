@@ -89,6 +89,34 @@ app.whenReady().then(async()=>{
   providers[0].status='ready';providers[1].status='ready'
   await click('[aria-label="刷新统计"]')
   await wait("document.querySelector('[data-overview-total=total]')?.textContent==='7'")
+  for(const theme of ['dark','light']){
+    nativeTheme.themeSource=theme
+    for(const width of [215,250,260,280,288,289,290,292,320,360,450]){
+      await js(`document.documentElement.style.setProperty('--split','${width}px')`)
+      await delay(30)
+      const controls=await js(`(()=>{
+        const strip=document.querySelector('.view-strip').getBoundingClientRect()
+        return [...document.querySelectorAll('.session-views button'),document.querySelector('.todo-toggle')].map(button=>{
+          const svg=button.querySelector('svg'),icon=svg.getBoundingClientRect(),box=button.getBoundingClientRect(),style=getComputedStyle(svg)
+          const hit=document.elementFromPoint(icon.left+icon.width/2,icon.top+icon.height/2)
+          return {label:button.getAttribute('aria-label'),visible:style.display!=='none'&&style.visibility==='visible'&&icon.width>=13&&icon.height>=13,
+            contained:icon.left>=box.left-1&&icon.right<=box.right+1&&icon.left>=strip.left-1&&icon.right<=strip.right+1,
+            clickable:button.contains(hit)}
+        })
+      })()`)
+      assert.equal(controls.length,4)
+      assert(controls.every(x=>x.visible&&x.contained&&x.clickable),theme+' view icons are visible and reachable at '+width+'px: '+JSON.stringify(controls))
+    }
+  }
+  await js("document.documentElement.style.setProperty('--split','215px')")
+  for(const label of ['按项目','最近更新','统计视图','跨会话待办','统计视图']){
+    const selector=`[aria-label="${label}"]`
+    const point=await js(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`)
+    wc.sendInputEvent({type:'mouseMove',...point})
+    wc.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...point})
+    wc.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...point})
+    await wait(`document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-pressed')==='true'`)
+  }
   win.setSize(700,650)
   await delay(100)
   assert(await js("['.overview','.overview-metrics','.overview-providers','.session-views'].every(s=>{const e=document.querySelector(s);return e.scrollWidth<=e.clientWidth+1})"),'narrow layout has no horizontal overflow')
@@ -96,6 +124,6 @@ app.whenReady().then(async()=>{
   await delay(100)
   if(process.env.SESSION_OVERVIEW_PREVIEW)fs.writeFileSync(process.env.SESSION_OVERVIEW_PREVIEW.replace('.png','-narrow.png'),(await wc.capturePage()).toPNG())
   win.destroy()
-  console.log('Statistics view: counts, shared-note deduplication, filters, navigation, refresh failure and narrow layout passed')
+  console.log('Statistics view: counts, navigation, refresh, and visible, clickable icons across sidebar widths and themes passed')
   app.exit(0)
 }).catch(error=>{console.error(error);app.exit(1)})

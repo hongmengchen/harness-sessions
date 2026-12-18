@@ -149,6 +149,6 @@
 .note-results small{font-size:12px;line-height:1.8;color:var(--muted);overflow:hidden;white-space:nowrap}
 .note-results h4{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .note-results input{margin-right:0}
-@container views (max-width:222px){.session-views button svg{display:none}.session-views button{font-size:11px}.todo-toggle{padding:3px}}
+@container views (max-width:222px){.session-views button{font-size:11px}.todo-toggle{padding:3px}}
 @container reader (max-width:829px){.notebook{position:absolute;inset:0 0 0 auto;width:min(100%,var(--note-width));box-shadow:-7px 0 24px #0002;z-index:6}}
 @container transcript (max-width:540px){.resume span,.session-reader-title .agent-logo{display:none}.reader-layout .session-reader-heading{padding:8px}.reader-layout .session-reader-context{flex-wrap:wrap}.reader-actions{gap:0}.reader-actions button,.reader-actions summary{padding:4px}.session-reader-title .session-live{max-width:60px}}
