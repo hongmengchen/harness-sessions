@@ -5,6 +5,7 @@ import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, Pencil
 import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
+import {browserSourceOffset,noteTextPositions} from './note-caret.js'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -154,7 +155,7 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
     const id=event.target.closest('[data-note-block-group]')?.dataset.noteBlockGroup
     for(const row of container.current.querySelectorAll('[data-note-block-group]'))row.classList.toggle('note-block-hover',id!==undefined&&row.dataset.noteBlockGroup===id)
   }
-  return <div ref={container} className="session-markdown note-preview" onMouseOver={hover} onMouseLeave={()=>{for(const row of container.current.querySelectorAll('.note-block-hover'))row.classList.remove('note-block-hover')}}><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
+  return <div ref={container} className="session-markdown note-preview" onMouseOver={hover} onMouseLeave={()=>{for(const row of container.current.querySelectorAll('.note-block-hover'))row.classList.remove('note-block-hover')}}><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} rehypePlugins={[noteTextPositions]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
 }
 
 export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest}){
@@ -171,6 +172,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const input=useRef(null),file=useRef(null),panel=useRef(null)
   const handledKeyboard=useRef(null)
   const viewScroll=useRef(0)
+  const readCaret=useRef(null)
+  const [caretStyle,showCaret]=useState(null)
   const [reload,retry]=useState(0)
   useEffect(()=>rememberSort(null),[key])
   useEffect(()=>{
@@ -320,6 +323,23 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   async function review(){
     try{setNote(await call('review',session,{revision:note.revision}))}catch(e){report(reason(e))}
   }
+  function placeReadCaret(event){
+    if(event.button!==0||event.target.closest('button,input,select,a,[contenteditable]'))return
+    const selection=window.getSelection()
+    if(!selection?.isCollapsed){showCaret(null);readCaret.current=null;return}
+    const range=document.caretRangeFromPoint?.(event.clientX,event.clientY)
+    const node=range?.startContainer
+    const span=(node?.nodeType===Node.TEXT_NODE?node.parentElement:node)?.closest?.('[data-note-from]')
+    if(!span||!panel.current?.contains(span)){readCaret.current=null;showCaret(null);return}
+    const part=document.createRange()
+    part.selectNodeContents(span);part.setEnd(node,range.startOffset)
+    const at=browserSourceOffset(state.current.text,span,part.toString().length)
+    if(at===null){readCaret.current=null;showCaret(null);return}
+    const box=range.getBoundingClientRect(),area=panel.current.getBoundingClientRect()
+    readCaret.current={key,body:state.current.text,at}
+    showCaret({left:box.left-area.left+panel.current.scrollLeft,top:box.top-area.top+panel.current.scrollTop,height:box.height||20})
+    panel.current.focus({preventScroll:true})
+  }
   function switchView(next,focusEditor=false){
     const old=edit?input.current?.scrollDOM:panel.current
     if(old)viewScroll.current=old.scrollTop/Math.max(1,old.scrollHeight-old.clientHeight)
@@ -331,13 +351,19 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
       const target=next?input.current?.scrollDOM:panel.current
       if(!target&&++attempts<90){requestAnimationFrame(restore);return}
       if(target)target.scrollTop=viewScroll.current*Math.max(0,target.scrollHeight-target.clientHeight)
-      if(focusEditor){if(next)input.current?.focus();else target?.focus()}
+      if(focusEditor){
+        if(next){
+          const saved=readCaret.current
+          if(saved?.key===key&&saved.body===state.current.text)input.current?.dispatch({selection:{anchor:saved.at},scrollIntoView:true})
+          readCaret.current=null;showCaret(null);input.current?.focus()
+        }else target?.focus()
+      }
     }
     requestAnimationFrame(()=>requestAnimationFrame(restore))
   }
   return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
     onKeyDownCapture={e=>{
-      if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing)return
+      if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
       if(e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();flush()}
       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();switchView(!edit,true)}
     }}
@@ -380,8 +406,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
             onChange={change} onSave={flush} onBlur={flush} onImage={attach} onTableChange={tableChanged}
             onComposition={active=>{state.current.composing=active}} loadAsset={src=>call('asset',session,{src})}/>
         </React.Suspense>:
-          <div ref={panel} className="note-scroll" tabIndex={0} aria-label="笔记内容">{body.trim()?<Preview {...{session,body,items,change,jump,autoSort}} onSort={(before,after)=>rememberSort({before,after})}/>:
-            <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}</div>}
+          <div ref={panel} className="note-scroll" tabIndex={0} aria-label="笔记内容" onMouseUp={placeReadCaret} onBlur={()=>showCaret(null)}>{body.trim()?<Preview {...{session,body,items,change,jump,autoSort}} onSort={(before,after)=>rememberSort({before,after})}/>:
+            <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}{caretStyle&&<span className="note-read-caret" data-note-caret aria-hidden="true" style={caretStyle}/>}</div>}
         <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
           {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读 · F6 切换区域</span>:!items.length&&body.trim()?<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>:<span>Ctrl + Enter 编辑 · F6 切换区域</span>}
         </footer>
