@@ -100,6 +100,7 @@
   .harness-provider .compact-name { display: none; }
   .harness-provider { flex: 1; }
   .harness-provider .agent-logo { width: 18px; height: 18px; }
+  .session-views[aria-label="会话视图"] button span { display:none; }
 }
 @container (max-width: 250px) {
   .harness-heading h1 { font-size: 14px; gap: 6px; }

@@ -1,11 +1,12 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
-import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
+import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, BarChart3, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, useNotebooks } from './notebook.jsx'
 import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
 import { api } from './api.js'
+import { SessionOverview } from './session-overview.jsx'
 import codex from '../assets/agents/codex.png'
 import claude from '../assets/agents/claude.png'
 import antigravity from '../assets/agents/antigravity.png'
@@ -468,6 +469,7 @@ export function HarnessHistory() {
   const [focus,focusNote]=useState(null)
   const [sourceRequest,setSourceRequest]=useState(null)
   const [todo,setTodo]=useState(false)
+  const [overview,setOverview]=useState(false)
   const [allNotes,setAllNotes]=useState(false)
   const [fallback,setFallback]=useState(null)
   const [archived, setArchived] = useState(false)
@@ -526,6 +528,7 @@ export function HarnessHistory() {
     finally{setSettingBusy(false)}
   }
   function changeView(next) {
+    setOverview(false)
     setTodo(false)
     viewRevision.current++
     setView(next)
@@ -559,6 +562,7 @@ export function HarnessHistory() {
   const navigation = useRef(0)
   useEffect(()=>{
     const onProject=({project,agent,id,initial,fromTray,fromPet,focusNote:requested})=>{
+    setOverview(false)
     setTodo(false)
     setFallback(null)
     focusNote(requested?{key:agent+':'+id}:null)
@@ -609,6 +613,7 @@ export function HarnessHistory() {
     return member?{...row,...member}:null
   }).filter(Boolean)
   function openNote(row,pos){
+    setOverview(false)
     const request=++navigation.current
     const key=row.provider+':'+row.id
     setSourceRequest(null)
@@ -793,6 +798,7 @@ export function HarnessHistory() {
   }), [])
 
   function toggleArchive() {
+    setOverview(false)
     setTodo(false);setFallback(null)
     navigation.current++
     pendingJump.current=null
@@ -807,6 +813,7 @@ export function HarnessHistory() {
   }
 
   function chooseProvider(id) {
+    setOverview(false)
     setFallback(null)
     navigation.current++
     pendingJump.current=null
@@ -836,6 +843,7 @@ export function HarnessHistory() {
   }
 
   function selectSession(key) {
+    setOverview(false)
     setFallback(null);focusNote(null)
     setSourceRequest(null)
     navigation.current++
@@ -845,6 +853,22 @@ export function HarnessHistory() {
     setNotice('')
     const group = groups.find(entry => entry.sessions.some(session => session.key === key))
     if (group) setOpened(previous => ({ ...previous, [query ? `search:${group.id}` : group.id]: true }))
+  }
+
+  async function openOverviewSession(provider,session){
+    const request=++navigation.current,key=provider.id+':'+session.id
+    setOverview(false);setTodo(false);setSearch('');setScoped(false);setProvider('');setNotice('');setError('')
+    setSourceRequest(null);focusNote(null);pendingJump.current=null
+    if(archived){setArchived(false);setCatalog({providers:[],projects:[]});refresh()}
+    try{
+      // Locate before opening so the shared backend has registered this session.
+      const found=await window.desk.invoke('locate',provider.id,session.id)
+      if(request!==navigation.current)return
+      if(!found||found.id!==session.id)throw Error('找不到对应的本地会话')
+      setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===provider.id?{...p,sessions:mergeSessions(p.sessions,[found])}:p)}))
+      setFallback({...found,key,provider:provider.id,providerName:provider.name})
+      setOpenRevision(value=>value+1);setSelectedKey(key)
+    }catch(e){if(request===navigation.current)setError(ipcMessage(e))}
   }
 
   function renderGroup(group) {
@@ -890,10 +914,11 @@ export function HarnessHistory() {
           </div>}
           <div className="view-strip">
           <div className="session-views" role="group" aria-label="会话视图">
-            <button aria-pressed={!todo&&view==='projects'} onClick={()=>changeView('projects')}><Folders size={14}/>按项目</button>
-            <button aria-pressed={!todo&&view==='recent'} onClick={()=>changeView('recent')}><Clock3 size={14}/>最近更新</button>
+            <button aria-label="按项目" title="按项目" aria-pressed={!overview&&!todo&&view==='projects'} onClick={()=>changeView('projects')}><Folders size={14}/><span>按项目</span></button>
+            <button aria-label="最近更新" title="最近更新" aria-pressed={!overview&&!todo&&view==='recent'} onClick={()=>changeView('recent')}><Clock3 size={14}/><span>最近更新</span></button>
+            <button aria-label="统计视图" title="统计视图" aria-pressed={overview} onClick={()=>{setTodo(false);setOverview(true)}}><BarChart3 size={14}/><span>统计</span></button>
           </div>
-          <button className="todo-toggle" aria-label="跨会话待办" title="跨会话待办" aria-pressed={todo} onClick={()=>{setAllNotes(false);setTodo(!todo)}}><ListChecks size={16}/>{matchingNotes.reduce((n,x)=>n+x.items.filter(t=>!t.done).length,0)}</button>
+          <button className="todo-toggle" aria-label="跨会话待办" title="跨会话待办" aria-pressed={todo} onClick={()=>{setOverview(false);setAllNotes(false);setTodo(!todo)}}><ListChecks size={16}/>{matchingNotes.reduce((n,x)=>n+x.items.filter(t=>!t.done).length,0)}</button>
           </div>
         </div>
         <TimeContext.Provider value={now}>
@@ -928,7 +953,7 @@ export function HarnessHistory() {
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? showContentByDefault===null ? <div className="session-placeholder" role="status">正在读取会话设置…</div> : <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} showContentByDefault={showContentByDefault} openRevision={openRevision} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+      {overview?<SessionOverview notes={notes} logo={id=><AgentLogo id={id}/>} onOpen={openOverviewSession}/>:selected ? showContentByDefault===null ? <div className="session-placeholder" role="status">正在读取会话设置…</div> : <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} showContentByDefault={showContentByDefault} openRevision={openRevision} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
   </section></Markers.Provider>
 }

@@ -49,6 +49,22 @@ async function record(event,dir=folder){
     await fs.rmdir(lock).catch(()=>{})
   }
 }
+// Read only the small local status signals written by this hook. Missing,
+// expired or malformed signals never imply that a session is idle.
+async function recentEvents(dir=folder,now=Date.now()){
+  const files=await fs.readdir(dir,{withFileTypes:true}).catch(()=>[])
+  const result=new Map()
+  await Promise.all(files.filter(file=>file.isFile()&&file.name.endsWith('.json')&&uuid.test(file.name.slice(0,-5))).map(async file=>{
+    try{
+      const full=path.join(dir,file.name),info=await fs.stat(full)
+      if(info.size>4096)return
+      const data=JSON.parse(await fs.readFile(full,'utf8')),age=now-data.at
+      if(Number.isFinite(data.at)&&age>=0&&age<15*60*1000&&['working','waiting','done','failed','stopped'].includes(data.live))
+        result.set(file.name.slice(0,-5),{live:data.live,at:data.at})
+    }catch{}
+  }))
+  return result
+}
 async function main(){
   process.stdin.setEncoding('utf8')
   let body='',large=false
@@ -59,4 +75,4 @@ async function main(){
   if(!large)await record(JSON.parse(body))
 }
 if(require.main===module)main().catch(()=>{})
-module.exports={record,events}
+module.exports={record,events,recentEvents}

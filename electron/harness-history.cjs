@@ -4,7 +4,9 @@ const { createProjectIndex, readDesktopProjects, claudeDesktopRelations, directo
 const { readJsonTail } = require('./harness-pagination.cjs')
 
 const { createAntigravity } = require('./antigravity.cjs')
-const { recentEvent, active: hookActive } = require('./codex-hook.cjs')
+const { recentEvent, recentEvents: codexRecentEvents, active: hookActive } = require('./codex-hook.cjs')
+const { recentEvents: claudeRecentEvents } = require('./claude-hook.cjs')
+const { summarizeProviders } = require('./session-overview.cjs')
 const { readIndex } = require('./codex-index.cjs')
 const pageSize = 40
 const names = { codex: 'Codex', claude: 'Claude Code', antigravity: 'Antigravity' }
@@ -203,7 +205,8 @@ function validCodexCursor(cursor) {
 }
 
 function createHarnessHistory({ detect = findHarness, listCodex = listCodexHistory,
-  signal = recentEvent, changeCodex = codexAction, archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
+  signal = recentEvent, codexSignals = codexRecentEvents, claudeSignals = claudeRecentEvents,
+  changeCodex = codexAction, archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
   readTurns = readCodexTurns, codexState = readCodexState, claudeAgents = listClaudeAgents,
   desktopProjects = readDesktopProjects, claudeRelations = claudeDesktopRelations, claudeHome, git, antigravity = createAntigravity(),
   codexIndex = listCodex === listCodexHistory ? readIndex : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
@@ -465,6 +468,19 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     return {rows:[...rows.values()],errors:[...new Set(errors)]}
   }
 
+  async function overview() {
+    const {providers}=await list()
+    const claude=catalogs.get('claude')
+    const [codexEvents,claudeEvents,agents]=await Promise.all([
+      codexSignals().catch(()=>new Map()),claudeSignals().catch(()=>new Map()),
+      claude?.cli?.file?claudeAgents(claude.cli.file).catch(()=>[]):[]
+    ])
+    const now=Date.now()
+    return {checkedAt:now,providers:summarizeProviders(providers,{
+      codexEvents,claudeEvents,claudeAgents:agents.map(agent=>({id:agent.sessionId,live:claudeActivity(agent).live}))
+    },now)}
+  }
+
   async function change(native, provider, id, action, updatedAt) {
     const { catalog, session } = lookup(provider, id)
     const archived = !!session.archived
@@ -531,7 +547,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     return true
   }
 
-  return { list, archived, recent, more, read, inspect, change, associations }
+  return { list, archived, recent, more, read, inspect, change, associations, overview }
 }
 
 module.exports = { createHarnessHistory }

@@ -120,7 +120,7 @@ app.whenReady().then(async()=>{
    const prefix=provider.split(' ')[0].toLowerCase()
    assert.deepEqual(names,[prefix+' demo',prefix+' repo'])
  }
- await click('.session-views button:last-child')
+ await click('.session-views [aria-label="最近更新"]')
  assert.equal(await js('document.querySelectorAll(".session-recent button").length'),8)
  assert.equal(await js('document.querySelectorAll(".session-project").length'),0)
  wc.send('tool:project',{fromTray:true,agent:'antigravity',id:'antigravity0'})

@@ -33,6 +33,7 @@ function queue(key,work){
 
 export function useNotebooks(query){
   const [rows,setRows]=useState([])
+  const [loaded,setLoaded]=useState(false)
   const [matches,setMatches]=useState([])
   const [version,bump]=useState(0)
   const [error,report]=useState('')
@@ -48,7 +49,8 @@ export function useNotebooks(query){
       if(!live)return
       setRows((data||[]).filter(x=>!x.error))
       report(data?.find(x=>x.error)?.error||'')
-    }).catch(e=>{if(live)report(reason(e))})
+      setLoaded(true)
+    }).catch(e=>{if(live){report(reason(e));setLoaded(true)}})
     return ()=>{live=false}
   },[version])
   useEffect(()=>{
@@ -69,7 +71,7 @@ export function useNotebooks(query){
     try{await queue(row.noteId||row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,noteId:row.noteId,pos}))}
     catch(e){report(reason(e))}
   }
-  return {rows:query?matches:rows,markers,error,toggle}
+  return {rows:query?matches:rows,allRows:rows,loaded,markers,error,toggle}
 }
 
 export function NoteResults({rows,open,toggle,todo,logo}){
