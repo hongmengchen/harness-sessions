@@ -29,15 +29,42 @@
 .source-status{position:sticky;z-index:2;top:0;background:var(--panel);text-align:center;border-radius:8px;color:var(--accent);font-size:12px}
 .notebook:not([hidden]){display:flex}
 .notebook{flex-direction:column;min-width:0;position:relative;width:min(var(--note-width),46%);background:var(--panel);border-left:1px solid var(--line)}
-.notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:12px}
+.notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:8px}
+.notebook header [role=tablist]{display:flex;align-items:center;gap:8px;height:100%;min-width:0}
 .notebook header button{height:100%;border:0;border-radius:0;border-bottom:2px solid transparent;padding-inline:6px;font-size:13px}
-.notebook header button[aria-pressed=true]{border-color:var(--accent);color:var(--ink);font-weight:600}
-.notebook header button:last-child,.notebook footer>:last-child,.note-tools span{margin-left:auto}
+.notebook header [role=tab][aria-selected=true]{border-color:var(--accent);color:var(--ink);font-weight:600}
+.notebook header>button:last-child,.notebook footer>:last-child,.note-tools span{margin-left:auto}
+.notebook-content:not([hidden]){display:flex}
+.notebook-content{flex:1;min-height:0;flex-direction:column}
 .note-views{margin:0 6px 8px}
 .notebook b,.task-count{font-size:11px;color:var(--accent);background:var(--tint);padding:0 5px;border-radius:5px}
 .note-tools{padding:10px 12px 8px;gap:3px}
 .note-tools span{margin:0 auto 0 4px;font-size:12px;color:var(--muted)}
 .note-tools button:last-child,.notebook button.original{color:var(--accent)}
+.note-links{flex:1;min-height:0;min-width:0;overflow:auto;padding:16px;font-size:12px}
+.note-links-heading{display:flex;align-items:center;gap:6px;margin:0 3px 6px;color:var(--ink);font-weight:600}
+.note-links-heading span{color:var(--muted);font-weight:400}
+.note-links p{margin:6px 3px;color:var(--muted);line-height:1.5}
+.note-links .note-link-error{color:var(--warn)}
+.note-links .note-link-status{color:var(--accent)}
+.note-links ul{list-style:none;margin:0 0 18px;padding:0}
+.note-links li{display:flex;align-items:center;min-width:0}
+.notebook .note-link-name,.notebook .note-link-options>button{display:flex;min-width:0;flex:1;justify-content:space-between;text-align:left}
+.notebook .note-link-name{align-items:flex-start;flex-direction:column;gap:1px}
+.note-link-name:disabled{opacity:1;cursor:default;color:var(--ink)}
+.note-link-name span,.note-link-options button>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note-link-name small,.note-link-options small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:11px}
+.note-links label{display:block;margin:9px 3px 8px;color:var(--ink);font-weight:600}
+.note-links input{display:block;box-sizing:border-box;width:100%;margin-top:5px;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--base);color:var(--ink);font:inherit;font-weight:400}
+.note-links input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.note-link-drop{display:flex;align-items:center;gap:6px;margin:0 3px 7px;padding:10px;border:1px dashed var(--line);border-radius:6px;color:var(--muted)}
+.note-links[data-dragging=true] .note-link-drop{border-color:var(--accent);background:var(--tint);color:var(--accent)}
+.notebook .note-link-options>button{width:100%;gap:8px;color:var(--ink)}
+.note-link-options button>span:last-child{flex:none;color:var(--accent)}
+.session-row .note-badge{display:inline-flex;align-items:center;justify-content:center;gap:3px;flex:none;min-width:19px;height:19px;padding:0 4px;border-radius:6px;background:oklch(.78 .12 var(--note-hue));color:#181a1e;font-size:11px;line-height:1}
+.session-row .note-badge svg,.session-row .note-badge .task-count{color:inherit}
+.session-row .note-badge .task-count{padding:0;background:none;font-size:11px}
+.session-row.is-dragging{opacity:.5}
 .notebook progress{width:calc(100% - 34px);margin:0 17px 5px;height:3px;appearance:none;border:0}
 .notebook progress::-webkit-progress-bar{background:var(--line)}
 .notebook progress::-webkit-progress-value{background:var(--accent)}

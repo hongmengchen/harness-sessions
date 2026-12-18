@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
-import { Notebook, Markers, NoteResults, useNotebooks } from './notebook.jsx'
-import { NotebookPen, ListChecks, SquareTerminal, Ellipsis, PanelRight } from 'lucide-react'
+import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, useNotebooks } from './notebook.jsx'
+import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
@@ -98,7 +98,7 @@ function AgentHooks({agent}) {
   </div>
 }
 
-function SessionReader({ session, finalOnly, onModeChange, focus, revision, autoSort }) {
+function SessionReader({ session, finalOnly, onModeChange, focus, revision, autoSort, candidates, searchSessions, openSession, openSource, sourceRequest, clearSourceRequest }) {
   const [guide, setGuide] = useState(false)
   const [changing, setChanging] = useState(false)
   const [issue, setIssue] = useState('')
@@ -197,12 +197,14 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
     if(focus?.key===session.key)showTab('note')
   },[focus,session.key])
   function excerpt(text){showTab('note');setCapture({text})}
-  function jump(href){
+  function jump(href,origin){
+    if(origin&&(origin.provider!==session.provider||origin.id!==session.id))return openSource(origin,href)
     const mode=href.startsWith('#source-f-')
     if(mode!==finalOnly)onModeChange(mode)
     if(document.querySelector('.reader-layout')?.clientWidth<830)showTab('')
     locate({href})
   }
+  useEffect(()=>{if(sourceRequest?.key===session.key){jump(sourceRequest.href);clearSourceRequest(sourceRequest)}},[sourceRequest])
   const details=<><dt>来源</dt><dd>{session.providerName}</dd>
     <dt>状态</dt><dd>{liveLabels[observed?.live]||'未知'}</dd>
     {session.updatedAt>0&&<><dt>最近更新</dt><dd>{dateFormat.format(session.updatedAt)}</dd></>}
@@ -247,7 +249,9 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
 
             </div>
           </details>
-          <button ref={toggle} title="笔记与详情" aria-description="F6 切换区域，Ctrl+Enter 编辑笔记" aria-expanded={!!tab} onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]&&<b>{markers[session.key]}</b>}</button>
+          <button ref={toggle} title="笔记与详情" aria-description="F6 切换区域，Ctrl+Enter 编辑笔记" aria-expanded={!!tab}
+            onDragOver={e=>{if(Array.from(e.dataTransfer.types).includes(SESSION_DRAG_TYPE)){e.preventDefault();if(!tab)setTab('links')}}}
+            onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]?.count&&<b>{markers[session.key].count}</b>}</button>
         </div>
       </div>
       <div className="session-reader-context">
@@ -273,7 +277,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
       <Transcript key={`${finalOnly}:${transcriptVersion}:${revision}`} excerpt={excerpt} source={source} clearSource={()=>locate(null)} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
     </Suspense>}
   </section>
-  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort,keyboardRequest}} focus={focus?.key===session.key?focus:null}/>
+  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession}} focus={focus?.key===session.key?focus:null}/>
   </div>
 }
 
@@ -376,14 +380,21 @@ function relativeTime(value, now) {
 
 function SessionRow({ session, selected, selectSession, project }) {
   const marker=React.useContext(Markers)[session.key]
+  const [dragging,setDragging]=useState(false)
   const now = React.useContext(TimeContext)
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
   const relation = session.parentId ? (session.relationKind==='child' ? '子会话' : '侧边聊天') : ''
   const info = [session.providerName, relation, time, session.archived && '已归档'].filter(Boolean).join(' · ')
-  return <button className="session-row" aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}`}>
+  const shared=marker?.sessions.length>1
+  const noteLabel=marker&&[(shared?'共享笔记：'+marker.sessions.slice(0,3).map(s=>s.title||'未命名会话').join('、')+(marker.sessions.length>3?'等 '+marker.sessions.length+' 个会话':''):'有笔记'),marker.count?marker.count+' 项待办':'无未完成待办'].join(' · ')
+  return <button className={'session-row'+(dragging?' is-dragging':'')} draggable
+    onDragStart={e=>{e.dataTransfer.effectAllowed='link';e.dataTransfer.setData(SESSION_DRAG_TYPE,JSON.stringify({provider:session.provider,id:session.id}));setDragging(true)}}
+    onDragEnd={()=>setDragging(false)} aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
-    {marker!=null&&(marker?<b className="task-count">{marker}</b>:<NotebookPen size={13} aria-label="有笔记"/>)}
+    {marker&&<span className="note-badge" style={{'--note-hue':marker.hue}} aria-label={noteLabel} title={noteLabel}>
+      {shared&&<Link2 size={11} aria-hidden="true"/>}{marker.count?<b className="task-count" aria-hidden="true">{marker.count}</b>:<NotebookPen size={12} aria-hidden="true"/>}
+    </span>}
     {session.hook?.live === 'waiting' && <CirclePause size={14} color="var(--gold)" aria-label="等待审批或回复"/>}
     {session.hook?.live === 'working' && <RefreshCw className="spin" size={12} aria-label="处理中"/>}
     {relation && <small className="session-side-label" title={relation}>{session.relationKind==='child'?'子会话':'侧聊'}</small>}
@@ -413,6 +424,7 @@ async function fetchPages(providers, query, firstSearch = false) {
 
 export function HarnessHistory() {
   const [focus,focusNote]=useState(null)
+  const [sourceRequest,setSourceRequest]=useState(null)
   const [todo,setTodo]=useState(false)
   const [allNotes,setAllNotes]=useState(false)
   const [fallback,setFallback]=useState(null)
@@ -532,10 +544,15 @@ export function HarnessHistory() {
   const moreRequest = useRef(0)
   const query = search.trim().toLocaleLowerCase()
   const notes=useNotebooks(query)
-  const matchingNotes=notes.rows.filter(row=>(!provider||provider===row.provider)&&(!scoped||workspaceKey(scope)===workspaceKey(row.workspace)))
+  const matchingNotes=notes.rows.map(row=>{
+    const matches=(row.sessions||[row]).filter(s=>(!provider||provider===s.provider)&&(!scoped||workspaceKey(scope)===workspaceKey(s.workspace)))
+    const member=matches.find(s=>query&&[s.title,s.workspace].some(v=>String(v||'').toLocaleLowerCase().includes(query)))||matches[0]
+    return member?{...row,...member}:null
+  }).filter(Boolean)
   function openNote(row,pos){
     const request=++navigation.current
     const key=row.provider+':'+row.id
+    setSourceRequest(null)
     pendingJump.current=null
     setFallback({...row,key,providerName:row.provider,summaryOnly:true,orphan:true,canResume:false})
     if(!sessions.some(s=>s.key===key)){
@@ -545,6 +562,11 @@ export function HarnessHistory() {
     }
     setSelectedKey(key)
     focusNote({key,pos})
+  }
+  function openSource(origin,href){
+    const row=candidateSessions.find(s=>s.provider===origin.provider&&s.id===origin.id)||{...origin,title:'来源会话',workspace:''}
+    openNote(row)
+    setSourceRequest({key:origin.provider+':'+origin.id,href})
   }
   const codexReady = catalog.providers.some(entry => entry.id === 'codex' && entry.status === 'ready')
   const matchingProviders = catalog.providers.filter(entry => !provider || entry.id === provider)
@@ -643,6 +665,22 @@ export function HarnessHistory() {
     }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot) || s.roots?.some(inScope))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects])
+  const candidateSessions=[...new Map([...catalog.providers.flatMap(entry=>mergeSessions(entry.sessions,entry.id==='codex'?latestCodex?.sessions||[]:[])
+    .map(session=>({...session,provider:entry.id,providerName:entry.name,key:entry.id+':'+session.id}))),...sessions].map(session=>[session.key,session])).values()]
+  async function searchSessions(term,cursors){
+    const providers=catalog.providers.filter(p=>p.status==='ready'&&(!cursors||cursors[p.id]!=null))
+    const results=await Promise.all(providers.map(async p=>{
+      try{return {provider:p,result:await api.more(p.id,cursors?.[p.id]??null,term)}}
+      catch(error){return {provider:p,error:ipcMessage(error)}}
+    }))
+    const next={...cursors},found=[],errors=[]
+    for(const {provider:p,result,error} of results){
+      if(error){errors.push(p.name+'：'+error);next[p.id]=null;continue}
+      next[p.id]=result.cursor
+      found.push(...result.sessions.map(s=>({...s,provider:p.id,providerName:p.name,key:p.id+':'+s.id})))
+    }
+    return {sessions:found,cursors:next,errors}
+  }
   const parents = new Map(sessions.map(s => [s.key,s]))
   const groupedSessions = sessions.map(session => {
     const parent = session.parentId && parents.get(session.provider+':'+session.parentId)
@@ -739,6 +777,7 @@ export function HarnessHistory() {
 
   function selectSession(key) {
     setFallback(null);focusNote(null)
+    setSourceRequest(null)
     navigation.current++
     pendingJump.current=null
     setSelectedKey(key)
@@ -825,7 +864,7 @@ export function HarnessHistory() {
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} onModeChange={changeMode}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
   </section></Markers.Provider>
 }
