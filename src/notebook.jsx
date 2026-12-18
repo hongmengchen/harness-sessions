@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, Code2, GripVertical, ImagePlus, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
+import {Check, Code2, GripVertical, ImagePlus, Link2, ListPlus, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
 import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
@@ -10,11 +10,17 @@ import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
 export const Markers=React.createContext({})
+export const SESSION_DRAG_TYPE='application/x-harness-session'
 const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
 const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
 const reason=e=>e.message.replace(/^Error invoking remote method '[^']+': Error: /,'')
 const pending=new Map()
 const drafts=new Map()
+function noteHue(value){
+  let hash=0
+  for(const char of value)hash=(Math.imul(hash,31)+char.charCodeAt(0))>>>0
+  return hash%360
+}
 
 // Serialize writes per session even when React switches to a different reader.
 function queue(key,work){
@@ -54,9 +60,13 @@ export function useNotebooks(query){
     }).catch(e=>report(reason(e))),180)
     return ()=>{live=false;clearTimeout(timer)}
   },[query,version])
-  const markers=Object.fromEntries(rows.map(x=>[x.provider+':'+x.id,x.items.filter(y=>!y.done).length]))
+  const markers=Object.fromEntries(rows.flatMap(row=>{
+    const sessions=row.sessions||[row]
+    const marker={count:row.items.filter(item=>!item.done).length,hue:noteHue(row.noteId||row.provider+':'+row.id),sessions}
+    return sessions.map(s=>[s.provider+':'+s.id,marker])
+  }))
   async function toggle(row,pos){
-    try{await queue(row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,pos}))}
+    try{await queue(row.noteId||row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,noteId:row.noteId,pos}))}
     catch(e){report(reason(e))}
   }
   return {rows:query?matches:rows,markers,error,toggle}
@@ -78,23 +88,23 @@ export function NoteResults({rows,open,toggle,todo,logo}){
       {entries.map(({row,task})=><div key={row.provider+row.id+':'+task?.pos}>
         {task&&<input type="checkbox" aria-label={'完成 '+task.label} checked={false} onChange={()=>toggle(row,task.pos)}/>}
         <button onClick={()=>open(row,task?.pos)} title={row.title}>
-          {task&&(task.label||'待填写')}<small>{logo(row.provider)}{row.title}</small>
+          {task&&(task.label||'待填写')}<small>{logo(row.provider)}{row.title}{row.sessions?.length>1&&' · 共享 '+row.sessions.length+' 个会话'}</small>
         </button>
       </div>)}
     </section>)}
   </div>
 }
 
-function Picture({session,src,alt}){
+function Picture({session,src,alt,assetScope}){
   const [loaded,set]=useState(null)
   const valid=typeof src==='string'&&/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src)
-  const current=loaded?.key===session.key&&loaded?.src===src?loaded:null
+  const current=loaded?.key===assetScope&&loaded?.src===src?loaded:null
   useEffect(()=>{
     let live=true
-    if(valid)call('asset',session,{src}).then(url=>{if(live)set({key:session.key,src,url})})
-      .catch(()=>{if(live)set({key:session.key,src,error:true})})
+    if(valid)call('asset',session,{src}).then(url=>{if(live)set({key:assetScope,src,url})})
+      .catch(()=>{if(live)set({key:assetScope,src,error:true})})
     return ()=>{live=false}
-  },[src,session.key])
+  },[src,assetScope])
   if(current?.url)return <img src={current.url} alt={alt||'截图'}/>
   if(valid&&!current?.error)return <span className="note-image-loading">图片加载中…</span>
   return <span>〔{alt||'图片'} · {valid?'附件不可用':'仅显示本笔记附件'}〕</span>
@@ -103,13 +113,16 @@ function Picture({session,src,alt}){
 // Stable component types preserve image state when a checkbox or save status changes.
 const PreviewContext=React.createContext(null)
 function PreviewLink({href,children}){
-  const {jump}=React.useContext(PreviewContext)
-  return /^#source-[af]-[0-9a-f]{64}$/.test(href)?
-    <button className="original" onClick={()=>jump(href)}>{children} ↗</button>:<span>{children}</span>
+  const {jump,owner}=React.useContext(PreviewContext)
+  const match=/^#source-([af])-([0-9a-f]{64})(?:-(codex|claude|antigravity)-(.+))?$/.exec(href)
+  if(!match)return <span>{children}</span>
+  let origin=owner
+  if(match[3])try{origin={provider:match[3],id:decodeURIComponent(match[4])}}catch{return <span>{children}</span>}
+  return <button className="original" onClick={()=>jump('#source-'+match[1]+'-'+match[2],origin)}>{children} ↗</button>
 }
 function PreviewImage({src,alt}){
-  const {session}=React.useContext(PreviewContext)
-  return <Picture session={session} src={src} alt={alt}/>
+  const {session,assetScope}=React.useContext(PreviewContext)
+  return <Picture session={session} src={src} alt={alt} assetScope={assetScope}/>
 }
 function PreviewItem({node,children}){
   const {items,toggle,markers,blocks,changeBlock,autoSort}=React.useContext(PreviewContext)
@@ -130,7 +143,7 @@ function PreviewItem({node,children}){
 }
 const previewComponents={a:PreviewLink,img:PreviewImage,input:()=>null,li:PreviewItem}
 
-function Preview({session,body,items,change,jump,onSort,autoSort}){
+function Preview({session,body,items,change,jump,onSort,autoSort,owner,assetScope}){
   const container=useRef(null),latest=useRef(null)
   latest.current={body,change,onSort}
   const markers=React.useMemo(()=>sortableMarkers(body),[body])
@@ -155,10 +168,100 @@ function Preview({session,body,items,change,jump,onSort,autoSort}){
     const id=event.target.closest('[data-note-block-group]')?.dataset.noteBlockGroup
     for(const row of container.current.querySelectorAll('[data-note-block-group]'))row.classList.toggle('note-block-hover',id!==undefined&&row.dataset.noteBlockGroup===id)
   }
-  return <div ref={container} className="session-markdown note-preview" onMouseOver={hover} onMouseLeave={()=>{for(const row of container.current.querySelectorAll('.note-block-hover'))row.classList.remove('note-block-hover')}}><PreviewContext.Provider value={{session,items,toggle,jump,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} rehypePlugins={[noteTextPositions]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
+  return <div ref={container} className="session-markdown note-preview" onMouseOver={hover} onMouseLeave={()=>{for(const row of container.current.querySelectorAll('.note-block-hover'))row.classList.remove('note-block-hover')}}><PreviewContext.Provider value={{session,assetScope,items,toggle,jump,owner,markers,blocks,changeBlock,autoSort}}><Markdown skipHtml remarkPlugins={[gfm]} rehypePlugins={[noteTextPositions]} components={previewComponents}>{body}</Markdown></PreviewContext.Provider></div>
 }
 
-export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest}){
+function NoteLinks({session,note,candidates=[],searchSessions,openSession,prepare,active,dropped,clearDrop,dragging}){
+  const [query,setQuery]=useState('')
+  const [remote,setRemote]=useState({sessions:[],cursors:{},errors:[]})
+  const [searching,setSearching]=useState(false)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const search=useRef(searchSessions),searchId=useRef(0),working=useRef(false),list=useRef(null),input=useRef(null),focusIndex=useRef(null)
+  search.current=searchSessions
+  useEffect(()=>{
+    let live=true
+    searchId.current++
+    setRemote({sessions:[],cursors:{},errors:[]})
+    if(!active||!query.trim()||!search.current){setSearching(false);return}
+    setSearching(true)
+    const timer=setTimeout(()=>search.current(query.trim()).then(result=>{
+      if(live)setRemote(result)
+    }).catch(e=>{if(live)setRemote({sessions:[],cursors:{},errors:[reason(e)]})}).finally(()=>{if(live)setSearching(false)}),250)
+    return ()=>{live=false;clearTimeout(timer)}
+  },[active,query])
+  const members=note.sessions||[session]
+  const ids=new Set(members.map(s=>s.provider+':'+s.id))
+  const memberKeys=members.map(s=>s.provider+':'+s.id).join('|')
+  const term=query.trim().toLocaleLowerCase()
+  const options=[...new Map([...candidates,...remote.sessions].map(s=>[s.provider+':'+s.id,s])).values()]
+    .filter(s=>!ids.has(s.provider+':'+s.id)&&[s.title,s.workspace,s.id].some(v=>String(v||'').toLocaleLowerCase().includes(term)))
+    .sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
+  async function change(action,other){
+    if(working.current){setNotice('正在处理，请稍后再试');return}
+    if(!other||!['codex','claude','antigravity'].includes(other.provider)||typeof other.id!=='string'||!other.id){setError('无法识别拖入的会话');return}
+    if(action==='link'&&ids.has(other.provider+':'+other.id)){setNotice('该会话已关联');setError('');return}
+    working.current=true;setBusy(true);setError('');setNotice('')
+    try{await call(action,session,{...await prepare(),other});setNotice(action==='link'?'已关联 '+(other.title||'会话'):'已移除关联')}
+    catch(e){focusIndex.current=null;setError(reason(e))}
+    finally{working.current=false;setBusy(false)}
+  }
+  useEffect(()=>{
+    if(!active||!dropped)return
+    const match=candidates.find(s=>s.provider===dropped.provider&&s.id===dropped.id)
+    if(match)change('link',match)
+    else setError('无法识别该会话，请刷新列表后重试')
+    clearDrop()
+  },[active,dropped])
+  useLayoutEffect(()=>{
+    if(focusIndex.current===null)return
+    const index=focusIndex.current;focusIndex.current=null
+    if(document.activeElement!==document.body&&document.activeElement?.isConnected)return
+    const rows=[...list.current.querySelectorAll('li')]
+    const row=rows[Math.min(index,rows.length-1)]
+    ;(row?.querySelector('button:not(:disabled)')||input.current)?.focus({preventScroll:true})
+  },[memberKeys])
+  async function more(){
+    const request=searchId.current
+    setSearching(true)
+    try{
+      const next=await search.current(query.trim(),remote.cursors)
+      if(request===searchId.current)setRemote(previous=>({...next,sessions:[...previous.sessions,...next.sessions]}))
+    }catch(e){if(request===searchId.current)setError(reason(e))}
+    finally{if(request===searchId.current)setSearching(false)}
+  }
+  return <section id="note-panel-links" role="tabpanel" aria-labelledby="note-tab-links" hidden={!active} className="note-links" data-dragging={dragging}
+    onKeyDown={e=>{if(e.key==='Escape'&&query&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){e.preventDefault();e.stopPropagation();searchId.current++;setQuery('');setNotice('');setError('')}}}>
+      <div className="note-links-heading">已关联 <span>{members.length}</span></div>
+      <ul ref={list} aria-label="已关联的会话">{members.map((member,index)=>{
+        const current=member.provider===session.provider&&member.id===session.id
+        const original=member.provider===note.meta?.provider&&member.id===note.meta?.id
+        return <li key={member.provider+':'+member.id}>
+          <button className="note-link-name" disabled={current} onClick={()=>openSession(member)} title={[member.title,member.workspace,member.id].filter(Boolean).join('\n')}>
+            <span>{member.title||'未命名会话'}</span><small>{member.provider}{current?' · 当前会话':''}{original?' · 原会话':''}</small>
+          </button>
+          {members.length>1&&<button disabled={busy} title="移除后该会话将不再显示此笔记" aria-label={'移除关联 '+member.title} onClick={e=>{if(document.activeElement===e.currentTarget)focusIndex.current=index;change('unlink',member)}}>移除</button>}
+        </li>
+      })}</ul>
+      <label>添加会话<input ref={input} type="search" aria-label="搜索要关联的会话" placeholder="搜索标题或目录" maxLength={300} value={query} onChange={e=>{searchId.current++;setQuery(e.target.value);setError('');setNotice('')}}/></label>
+      <div className="note-link-drop"><Link2 size={14}/>{dragging?'松开以关联会话':'拖入左侧会话，或从下方选择'}</div>
+      {notice&&<p className="note-link-status" role="status">{notice}</p>}
+      {error&&<p className="note-link-error" role="alert">{error}</p>}
+      <div className="note-link-options" aria-label="可关联的会话">
+        {options.slice(0,30).map(option=><button key={option.provider+':'+option.id} disabled={busy} onClick={()=>change('link',option)} title={[option.title,option.workspace,option.id].filter(Boolean).join('\n')}>
+          <span>{option.title||'未命名会话'}<small>{option.provider} · {option.workspace||'未知目录'}</small></span><span>关联</span>
+        </button>)}
+        {options.length>30&&<p>显示前 30 条，可继续输入关键词缩小范围。</p>}
+        {!options.length&&!searching&&<p role="status">{term?'没有找到匹配的会话':'暂无其他会话'}</p>}
+        {searching&&<p role="status">正在搜索会话…</p>}
+        {!searching&&Object.values(remote.cursors).some(cursor=>cursor!=null)&&<button onClick={more}>搜索更早的会话</button>}
+      </div>
+      {remote.errors.length>0&&<p role="alert">部分会话搜索失败：{remote.errors.join('；')}</p>}
+  </section>
+}
+
+export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession}){
   const key=session.key
   const [note,setNote]=useState(null)
   const [body,display]=useState('')
@@ -167,9 +270,12 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const [error,report]=useState('')
   const [saving,status]=useState(false)
   const [lastSort,rememberSort]=useState(null)
+  const [dropped,setDropped]=useState(null)
+  const [dragging,setDragging]=useState(false)
   const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
   const state=useRef({alive:true,initialized:false,text:'',dirty:false})
   const input=useRef(null),file=useRef(null),panel=useRef(null)
+  const dragDepth=useRef(0),tabButtons=useRef({})
   const handledKeyboard=useRef(null)
   const viewScroll=useRef(0)
   const readCaret=useRef(null)
@@ -182,16 +288,21 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     if(keyboardRequest.action==='edit')editing(true)
     function focusRequested(){
       if(cancelled)return
-      const target=keyboardRequest.action==='edit'?input.current:document.querySelector('.notebook header button[aria-pressed="true"]')
+      const target=keyboardRequest.action==='edit'?input.current:document.querySelector('.notebook header [role="tab"][aria-selected="true"]')
       if(target){handledKeyboard.current=keyboardRequest;target.focus();return}
       if(++attempts<90)frame=requestAnimationFrame(focusRequested)
     }
     frame=requestAnimationFrame(focusRequested)
     return ()=>{cancelled=true;cancelAnimationFrame(frame)}
   },[keyboardRequest,note,tab])
+  useEffect(()=>{
+    const end=()=>{dragDepth.current=0;setDragging(false)}
+    window.addEventListener('dragend',end)
+    return ()=>window.removeEventListener('dragend',end)
+  },[])
   function update(n){
     const s=state.current
-    s.initialized=true;s.rev=n.revision;s.text=n.body
+    s.initialized=true;s.rev=n.revision;s.noteId=n.noteId;s.text=n.body
     display(n.body);setNote(n)
   }
   function flush(){
@@ -206,14 +317,14 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     const snapshot=s.text
     queue(key,async()=>{
       try{
-        const n=await call('save',session,{revision:s.rev,body:snapshot})
+        const n=await call('save',session,{revision:s.rev,noteId:s.noteId,body:snapshot})
         s.rev=n.revision
         s.dirty=s.text!==snapshot
         if(!s.dirty)drafts.delete(key)
         if(s.alive){setNote(n);status(s.dirty)}
       }catch(e){
         s.blocked=true
-        drafts.set(key,{body:s.text,rev:s.rev})
+        drafts.set(key,{body:s.text,rev:s.rev,noteId:s.noteId})
         if(s.alive){report(reason(e));status(false)}
       }finally{
         s.writing=false
@@ -225,7 +336,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     const s=state.current
     if(!s.initialized||text===s.text)return
     s.text=text;s.dirty=true
-    if(s.blocked)drafts.set(key,{body:text,rev:s.rev})
+    if(s.blocked)drafts.set(key,{body:text,rev:s.rev,noteId:s.noteId})
     if(s.alive){display(text);status(!s.blocked)}
     clearTimeout(s.timer)
     s.timer=setTimeout(flush,260)
@@ -248,13 +359,13 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
         update(n)
         const draft=drafts.get(key)
         if(draft){
-          s.blocked=true;s.dirty=true;s.rev=draft.rev;s.text=draft.body
+          s.blocked=true;s.dirty=true;s.rev=draft.rev;s.noteId=draft.noteId;s.text=draft.body
           display(draft.body);report('上次保存未完成，已恢复本窗口草稿。')
         }
       }).catch(e=>{if(s.alive)report(reason(e))})
     }
     read()
-    const off=window.desk.on('notes-changed',x=>{if(x.provider===session.provider&&x.id===session.id)read()})
+    const off=window.desk.on('notes-changed',x=>{if((x.sessions||[x]).some(s=>s.provider===session.provider&&s.id===session.id))read()})
     window.addEventListener('focus',read)
     window.addEventListener('pagehide',flush)
     return ()=>{
@@ -309,19 +420,20 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
         reader.onerror=()=>reject(Error('图片读取失败'))
         reader.readAsDataURL(image)
       })
-      const path=await call('image',session,{base64,ext:image.type.slice(6)})
+      const path=await call('image',session,{base64,ext:image.type.slice(6),noteId:state.current.noteId})
       if(!state.current.alive)return
       insert('\n![截图]('+path+')\n',before===state.current.text?range:null)
     }catch(e){report(reason(e))}
   }
   const items=React.useMemo(()=>checklist(body),[body])
   const done=items.filter(t=>t.done).length
+  const assetScope=JSON.stringify([key,note?.noteId,note?.sessions?.map(s=>s.provider+':'+s.id)])
   function size(n){
     const value=Math.max(278,Math.min(580,n))
     resize(value);localStorage.setItem('note.width',String(value))
   }
   async function review(){
-    try{setNote(await call('review',session,{revision:note.revision}))}catch(e){report(reason(e))}
+    try{setNote(await call('review',session,{revision:note.revision,noteId:note.noteId}))}catch(e){report(reason(e))}
   }
   function placeReadCaret(event){
     if(event.button!==0||event.target.closest('button,input,select,a,[contenteditable]'))return
@@ -361,24 +473,50 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     }
     requestAnimationFrame(()=>requestAnimationFrame(restore))
   }
+  function selectTab(next){
+    if(tab==='note'&&next!=='note')flush()
+    setTab(next)
+  }
+  function tabKey(e){
+    const tabs=['note','links','details'],index=tabs.indexOf(tab)
+    let next
+    if(e.key==='ArrowRight')next=tabs[(index+1)%tabs.length]
+    else if(e.key==='ArrowLeft')next=tabs[(index+tabs.length-1)%tabs.length]
+    else if(e.key==='Home')next=tabs[0]
+    else if(e.key==='End')next=tabs.at(-1)
+    else return
+    e.preventDefault();selectTab(next);requestAnimationFrame(()=>tabButtons.current[next]?.focus())
+  }
+  const isSessionDrag=e=>Array.from(e.dataTransfer?.types||[]).includes(SESSION_DRAG_TYPE)
   return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
+    onDragEnter={e=>{if(isSessionDrag(e)){e.preventDefault();dragDepth.current++;setDragging(true);if(tab!=='links')selectTab('links')}}}
+    onDragOver={e=>{if(isSessionDrag(e)){e.preventDefault();e.dataTransfer.dropEffect='link'}}}
+    onDragLeave={e=>{if(isSessionDrag(e)&&--dragDepth.current<=0){dragDepth.current=0;setDragging(false)}}}
+    onDrop={e=>{
+      if(!isSessionDrag(e))return
+      e.preventDefault();dragDepth.current=0;setDragging(false)
+      try{const text=e.dataTransfer.getData(SESSION_DRAG_TYPE);if(text.length>4096)throw Error();const value=JSON.parse(text);if(!value||typeof value!=='object')throw Error();setDropped(value)}
+      catch{setDropped({})}
+    }}
     onKeyDownCapture={e=>{
       if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
       if(e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();flush()}
       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();switchView(!edit,true)}
     }}
-    onKeyDown={e=>{if(e.key==='Escape')setTab('')}}>
+    onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){if(tab==='links'){selectTab('note');tabButtons.current.note?.focus()}else setTab('')}}}>
     <div className="note-resize" role="separator" aria-label="调整笔记宽度" tabIndex={0} aria-orientation="vertical"
       onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))size(innerWidth-e.clientX)}}
       onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight')size(width+(e.key==='ArrowLeft'?16:-16))}}/>
     <header>
-      <button aria-pressed={tab==='note'} onClick={()=>setTab('note')}><NotebookPen size={15}/>笔记{items.length>done&&<b>{items.length-done}</b>}</button>
-      <button aria-pressed={tab==='details'} onClick={()=>setTab('details')}>详情</button>
+      <div role="tablist" aria-label="会话侧栏" onKeyDown={tabKey}>
+        <button id="note-tab-note" ref={el=>{tabButtons.current.note=el}} role="tab" aria-selected={tab==='note'} aria-controls="note-panel-note" tabIndex={tab==='note'?0:-1} onClick={()=>selectTab('note')}><NotebookPen size={15}/>笔记{items.length>done&&<b>{items.length-done}</b>}</button>
+        <button id="note-tab-links" ref={el=>{tabButtons.current.links=el}} role="tab" aria-selected={tab==='links'} aria-controls="note-panel-links" tabIndex={tab==='links'?0:-1} onClick={()=>selectTab('links')}><Link2 size={14}/>关联{note?.sessions?.length>1&&<b>{note.sessions.length}</b>}</button>
+        <button id="note-tab-details" ref={el=>{tabButtons.current.details=el}} role="tab" aria-selected={tab==='details'} aria-controls="note-panel-details" tabIndex={tab==='details'?0:-1} onClick={()=>selectTab('details')}>详情</button>
+      </div>
       <button title="收起右栏" onClick={()=>setTab('')}><PanelRightClose size={16}/></button>
     </header>
-    {tab==='details'?<dl>{details}</dl>:<>
-      {error&&<div role="alert" className="note-error">{error}
+    {error&&<div role="alert" className="note-error">{error}
         {state.current.blocked&&<button onClick={()=>{state.current.blocked=false;report('');flush()}}>重试</button>}
         <button onClick={()=>{
           if(state.current.dirty){
@@ -388,7 +526,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
           }
           drafts.delete(key);state.current.blocked=false;state.current.dirty=false;report('');retry(n=>n+1)
         }}>{state.current.dirty?'导出草稿后重新加载':'重新加载'}</button>
-      </div>}
+    </div>}
+    <section id="note-panel-note" role="tabpanel" aria-labelledby="note-tab-note" className="notebook-content" hidden={tab!=='note'}>
       {note&&<>
         <div className="note-tools">
           <span>{items.length?'已完成 '+done+' / '+items.length:'Markdown'}</span>
@@ -402,16 +541,22 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
         </div>
         {!!items.length&&<progress value={done} max={items.length}/>}
         {edit?<React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开编辑器…</div>}>
-          <NoteEditor value={body} readValue={()=>state.current.text} mode={source?'source':'live'} autoSort={autoSort} editorRef={input}
+          <NoteEditor key={assetScope} value={body} readValue={()=>state.current.text} mode={source?'source':'live'} autoSort={autoSort} editorRef={input}
             onChange={change} onSave={flush} onBlur={flush} onImage={attach} onTableChange={tableChanged}
             onComposition={active=>{state.current.composing=active}} loadAsset={src=>call('asset',session,{src})}/>
         </React.Suspense>:
-          <div ref={panel} className="note-scroll" tabIndex={0} aria-label="笔记内容" onMouseUp={placeReadCaret} onBlur={()=>showCaret(null)}>{body.trim()?<Preview {...{session,body,items,change,jump,autoSort}} onSort={(before,after)=>rememberSort({before,after})}/>:
+          <div ref={panel} className="note-scroll" tabIndex={0} aria-label="笔记内容" onMouseUp={placeReadCaret} onBlur={()=>showCaret(null)}>{body.trim()?<Preview {...{session,body,items,change,jump,autoSort,assetScope}} owner={note.meta?.provider?note.meta:session} onSort={(before,after)=>rememberSort({before,after})}/>:
             <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}{caretStyle&&<span className="note-read-caret" data-note-caret aria-hidden="true" style={caretStyle}/>}</div>}
         <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
           {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读 · F6 切换区域</span>:!items.length&&body.trim()?<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>:<span>Ctrl + Enter 编辑 · F6 切换区域</span>}
         </footer>
       </>}
-    </>}
+    </section>
+    {note?<NoteLinks {...{session,note,candidates,searchSessions,openSession,dropped,dragging}} active={tab==='links'} clearDrop={()=>setDropped(null)} prepare={async()=>{
+      flush();await queue(key,()=>{})
+      if(state.current.dirty||state.current.writing||state.current.blocked)throw Error('请先完成或处理未保存的笔记')
+      return {revision:state.current.rev,noteId:state.current.noteId}
+    }}/>:<section id="note-panel-links" role="tabpanel" aria-labelledby="note-tab-links" hidden={tab!=='links'} className="note-links">{error?'无法读取笔记':'正在读取笔记…'}</section>}
+    <dl id="note-panel-details" role="tabpanel" aria-labelledby="note-tab-details" hidden={tab!=='details'}>{details}</dl>
   </aside>
 }

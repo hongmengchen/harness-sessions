@@ -85,7 +85,8 @@ export default memo(function Transcript({ provider, id, finalOnly, excerpt, sour
     const raw=(selected&&selection.toString().trim())||message.blocks.map(b=>b.text).join('\n\n').trim()
     const hash=await fingerprint(message)
     if(!el.isConnected)return
-    const ref='[回到原文](#source-'+(finalOnly?'f':'a')+'-'+hash+')'
+    const origin=encodeURIComponent(id).replace(/[!'()*]/g,char=>'%'+char.charCodeAt(0).toString(16).toUpperCase())
+    const ref='[回到原文](#source-'+(finalOnly?'f':'a')+'-'+hash+'-'+provider+'-'+origin+')'
     const prefix=task?'- [ ] '+raw.replace(/\s+/g,' ')+' ':raw.split('\n').map(line=>'> '+line).join('\n')+'\n\n'
     excerpt(prefix+ref)
   }
