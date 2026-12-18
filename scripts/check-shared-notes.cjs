@@ -194,6 +194,7 @@ app.whenReady().then(async()=>{
   await wait(`document.querySelector('.session-reader h2')?.textContent==='并行会话'`)
   await wait(`document.querySelector('.session-reader-scroll')?.textContent.includes('来自 b 的原文')`)
   await tab('links')
+  await wait(`!!document.querySelector('[aria-label="移除关联 原会话"]')`)
   await js(`document.querySelector('[aria-label="移除关联 原会话"]').focus()`)
   await click('[aria-label="移除关联 原会话"]')
   await wait(`document.querySelectorAll('.note-links li').length===1`)
