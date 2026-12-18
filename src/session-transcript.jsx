@@ -99,6 +99,7 @@ export default memo(function Transcript({ provider, id, finalOnly, excerpt, sour
     }
     let width=el.clientWidth
     const observer=new ResizeObserver(()=>{
+      if(!el.getClientRects().length)return
       if(width===el.clientWidth)return
       width=el.clientWidth
       const s=saved.current

@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, useNotebooks } from './notebook.jsx'
-import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelRight } from 'lucide-react'
+import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
@@ -98,7 +98,7 @@ function AgentHooks({agent}) {
   </div>
 }
 
-function SessionReader({ session, finalOnly, onModeChange, focus, revision, autoSort, candidates, searchSessions, openSession, openSource, sourceRequest, clearSourceRequest }) {
+function SessionReader({ session, finalOnly, onModeChange, focus, revision, autoSort, showContentByDefault, openRevision, candidates, searchSessions, openSession, openSource, sourceRequest, clearSourceRequest }) {
   const [guide, setGuide] = useState(false)
   const [changing, setChanging] = useState(false)
   const [issue, setIssue] = useState('')
@@ -158,18 +158,58 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   const shortRef = worktree?.commit && !worktree.branch ? worktree.commit.slice(0, 12) : ref
   const worktreeLabel = ref && !currentRef ? '会话记录分支' : worktree?.linked ? 'Git worktree' : 'Git 主工作树'
   const updating = observed && Date.now() - lastActivity < 15000
-  const [tab,showTab]=useState(()=>localStorage.getItem('notes.tab') ?? (innerWidth>1180?'note':''))
+  const [contentVisible,setContentVisible]=useState(showContentByDefault)
+  const [contentVisited,setContentVisited]=useState(showContentByDefault)
+  const [tab,showTab]=useState(()=>showContentByDefault ? (localStorage.getItem('notes.tab') ?? (innerWidth>1180?'note':'')) : (localStorage.getItem('notes.tab') || 'note'))
   const [capture,setCapture]=useState(null)
   const [keyboardRequest,setKeyboardRequest]=useState(null)
   const [source,locate]=useState(null)
   const markers=React.useContext(Markers)
   const buttons=useRef(null)
   const toggle=useRef(null)
+  const reader=useRef(null)
+  const collapseContent=useRef(null)
+  const expandContent=useRef(null)
+  const contentScroll=useRef(null)
+  const contentVisibleRef=useRef(contentVisible)
+  contentVisibleRef.current=contentVisible
+  function rememberContentPosition(){
+    const viewport=reader.current?.querySelector('.session-reader-scroll')
+    if(viewport?.getClientRects().length)contentScroll.current=viewport.scrollTop
+  }
+  function restoreContentPosition(){
+    if(contentScroll.current===null)return
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const viewport=reader.current?.querySelector('.session-reader-scroll')
+      if(viewport?.getClientRects().length&&contentScroll.current!==null){viewport.scrollTop=contentScroll.current;contentScroll.current=null}
+    }))
+  }
+  function revealContent(focusToggle=false){
+    setContentVisited(true);setContentVisible(true)
+    if(document.querySelector('.reader-layout')?.clientWidth<830)showTab('')
+    restoreContentPosition()
+    if(focusToggle)requestAnimationFrame(()=>collapseContent.current?.focus())
+  }
+  function hideContent(){
+    rememberContentPosition()
+    showTab(previous=>previous||'note')
+    setContentVisible(false)
+    requestAnimationFrame(()=>expandContent.current?.focus())
+  }
   function setTab(next){
+    if(!next&&!contentVisibleRef.current)revealContent()
     showTab(next)
     localStorage.setItem('notes.tab',next)
-    if(!next)toggle.current?.focus()
+    if(!next)requestAnimationFrame(()=>toggle.current?.focus())
   }
+  useEffect(()=>{
+    setContentVisible(showContentByDefault)
+    if(showContentByDefault){
+      if(!contentVisibleRef.current&&reader.current?.parentElement?.clientWidth<830)showTab('')
+      setContentVisited(true);restoreContentPosition()
+    }
+    else {rememberContentPosition();showTab(previous=>previous||'note')}
+  },[showContentByDefault,openRevision])
   useEffect(()=>{
     function onKey(event){
       if(event.isComposing||event.repeat||event.altKey)return
@@ -181,7 +221,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
         const current=active?.closest?.('.notebook')?2:active?.closest?.('.session-reader')?1:0
         const next=(current+(event.shiftKey?-1:1)+3)%3
         if(next===0)document.querySelector('.session-search input')?.focus()
-        else if(next===1)(document.querySelector('.session-reader-scroll')||document.querySelector('.session-reader'))?.focus()
+        else if(next===1){revealContent();requestAnimationFrame(()=>(reader.current?.querySelector('.session-reader-scroll[tabindex]')||reader.current)?.focus())}
         else {setTab('note');setKeyboardRequest(previous=>({action:'focus',id:(previous?.id||0)+1}))}
         return
       }
@@ -199,6 +239,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   function excerpt(text){showTab('note');setCapture({text})}
   function jump(href,origin){
     if(origin&&(origin.provider!==session.provider||origin.id!==session.id))return openSource(origin,href)
+    revealContent()
     const mode=href.startsWith('#source-f-')
     if(mode!==finalOnly)onModeChange(mode)
     if(document.querySelector('.reader-layout')?.clientWidth<830)showTab('')
@@ -217,8 +258,8 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
             {turnLabels[observed?.turn] && <><dt>最近一轮</dt><dd>{turnLabels[observed.turn]}</dd></>}
             {process && <><dt>进程</dt><dd>{process.kind === 'background' ? '后台会话' : '交互会话'} · {process.alive ? '运行中' : '未运行'}{process.waitingFor && ` · ${process.waitingFor}`}</dd></>}
 </>
-  return <div className="reader-layout">
-  <section className="session-reader" aria-label="会话内容" tabIndex={-1}>
+  return <div className="reader-layout" data-content-visible={contentVisible}>
+  <section ref={reader} id="session-content" className="session-reader" aria-label="会话内容" tabIndex={-1} hidden={!contentVisible}>
     <div className="session-reader-heading">
       <div className="session-reader-title">
         <AgentLogo id={session.provider} name={session.providerName}/>
@@ -249,6 +290,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
 
             </div>
           </details>
+          <button ref={collapseContent} title="收起会话内容" aria-label="收起会话内容" aria-controls="session-content" aria-expanded={contentVisible} onClick={hideContent}><PanelLeftClose size={16}/></button>
           <button ref={toggle} title="笔记与详情" aria-description="F6 切换区域，Ctrl+Enter 编辑笔记" aria-expanded={!!tab}
             onDragOver={e=>{if(Array.from(e.dataTransfer.types).includes(SESSION_DRAG_TYPE)){e.preventDefault();if(!tab)setTab('links')}}}
             onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]?.count&&<b>{markers[session.key].count}</b>}</button>
@@ -272,12 +314,12 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
       </div>}
       {issue && <p className="session-empty error" role="alert">{issue}</p>}
     </div>
-    {session.orphan ? <p className="session-reader-notice">当前列表没有原会话，仍可查看及编辑笔记。</p> : session.summaryOnly ? <p className="session-reader-notice">仅找到 Antigravity 会话摘要，当前设备没有可读的本地对话记录。</p> :
+    {session.orphan ? <p className="session-reader-notice">当前列表没有原会话，仍可查看及编辑笔记。</p> : session.summaryOnly ? <p className="session-reader-notice">仅找到 Antigravity 会话摘要，当前设备没有可读的本地对话记录。</p> : contentVisited&&
     <Suspense fallback={<div className="session-reader-scroll" aria-busy="true"><p className="session-reader-notice" role="status">正在读取会话内容…</p></div>}>
       <Transcript key={`${finalOnly}:${transcriptVersion}:${revision}`} excerpt={excerpt} source={source} clearSource={()=>locate(null)} finalOnly={finalOnly} provider={session.provider} id={session.id}/>
     </Suspense>}
   </section>
-  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession}} focus={focus?.key===session.key?focus:null}/>
+  <Notebook {...{session,tab,setTab,details,capture,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession,contentVisible,expandContent}} showContent={()=>revealContent(true)} focus={focus?.key===session.key?focus:null}/>
   </div>
 }
 
@@ -446,6 +488,8 @@ export function HarnessHistory() {
   const [now,setNow] = useState(Date.now)
   const [visibleCount,setVisibleCount] = useState(60)
   const [autoSort,setAutoSort]=useState(null)
+  const [showContentByDefault,setShowContentByDefault]=useState(null)
+  const [openRevision,setOpenRevision]=useState(0)
   const [settingBusy,setSettingBusy]=useState(false)
   const [settingError,setSettingError]=useState('')
   const noteSettings=useRef(null)
@@ -461,9 +505,23 @@ export function HarnessHistory() {
     }).catch(e=>{if(active){setAutoSort(false);setSettingError(ipcMessage(e))}})
     return ()=>{active=false;off?.()}
   },[])
+  useEffect(()=>{
+    let active=true,changed=false
+    const off=window.desk.on('session-content-default',value=>{changed=true;setShowContentByDefault(value!==false)})
+    window.desk.invoke('session-content-default').then(value=>{
+      if(active&&!changed)setShowContentByDefault(value!==false)
+    }).catch(e=>{if(active&&!changed){setShowContentByDefault(true);setSettingError(ipcMessage(e))}})
+    return ()=>{active=false;off?.()}
+  },[])
   async function changeAutoSort(value){
     setSettingBusy(true);setSettingError('')
     try{setAutoSort(await window.desk.invoke('note-auto-sort',value))}
+    catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
+  async function changeContentDefault(value){
+    setSettingBusy(true);setSettingError('')
+    try{setShowContentByDefault((await window.desk.invoke('session-content-default',value))!==false)}
     catch(e){setSettingError(ipcMessage(e))}
     finally{setSettingBusy(false)}
   }
@@ -515,6 +573,7 @@ export function HarnessHistory() {
     receivedProject.current = true
     setSearch('')
     setProvider(agent || '')
+    if(id&&agent)setOpenRevision(value=>value+1)
     if(fromPet && id && agent) {
       // Re-open even the currently selected session at its newest turn.
       setSelectedKey(agent + ':' + id)
@@ -560,6 +619,7 @@ export function HarnessHistory() {
         if(request===navigation.current && found?.id===row.id)setFallback(prev=>prev?.key===key?{...found,key,provider:row.provider,providerName:row.provider}:prev)
       }).catch(()=>{}) // The note remains available even after the source was deleted.
     }
+    setOpenRevision(value=>value+1)
     setSelectedKey(key)
     focusNote({key,pos})
   }
@@ -780,6 +840,7 @@ export function HarnessHistory() {
     setSourceRequest(null)
     navigation.current++
     pendingJump.current=null
+    setOpenRevision(value=>value+1)
     setSelectedKey(key)
     setNotice('')
     const group = groups.find(entry => entry.sessions.some(session => session.key === key))
@@ -803,8 +864,11 @@ export function HarnessHistory() {
             <button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button>
             <details className="session-settings" ref={noteSettings} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){noteSettings.current.open=false;noteSettings.current.querySelector('summary')?.focus()}}}>
               <summary className="harness-refresh" aria-label="会话设置" title="会话设置"><Settings2 size={16}/></summary>
-              <div className="session-settings-panel" role="group" aria-label="笔记设置">
-                <strong>笔记设置</strong>
+              <div className="session-settings-panel" role="group" aria-label="会话设置">
+                <strong>会话设置</strong>
+                <label><span>默认显示会话内容<small>关闭后，打开会话时先显示笔记与详情，可随时展开会话内容。</small></span>
+                  <input type="checkbox" role="switch" aria-label="默认显示会话内容" checked={showContentByDefault===true} disabled={showContentByDefault===null||settingBusy} onChange={e=>changeContentDefault(e.target.checked)}/>
+                </label>
                 <label><span>待办自动排序<small>勾选后，同一列表的未完成任务排在前面；保留任务层级和各自顺序。</small></span>
                   <input type="checkbox" role="switch" aria-label="待办自动排序" checked={autoSort===true} disabled={autoSort===null||settingBusy} onChange={e=>changeAutoSort(e.target.checked)}/>
                 </label>
@@ -864,7 +928,7 @@ export function HarnessHistory() {
           <span>{query ? "匹配" : "当前范围"} {shown.length} 条</span><span>{matchingProviders.filter(entry => entry.version).map(entry => `${entry.id === 'claude' ? 'Claude' : entry.name} ${entry.version}`).join(' · ')}</span>
         </div>}
       </section>
-      {selected ? <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
+      {selected ? showContentByDefault===null ? <div className="session-placeholder" role="status">正在读取会话设置…</div> : <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} showContentByDefault={showContentByDefault} openRevision={openRevision} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
   </section></Markers.Provider>
 }

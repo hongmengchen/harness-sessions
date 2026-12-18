@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "本地 Codex、Claude Code 与 Antigravity 会话",
   "engines": {
     "harnessDesk": "^1.0.0"
@@ -20,6 +20,7 @@
     "mode",
     "list-view",
     "note-auto-sort",
+    "session-content-default",
     "harness-list",
     "harness-recent",
     "harness-more",
@@ -48,6 +49,7 @@
       "mode",
       "list-view",
       "note-auto-sort",
+      "session-content-default",
       "harness-change",
       "codex-hooks",
       "claude-hooks",

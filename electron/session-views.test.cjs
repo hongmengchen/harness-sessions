@@ -61,3 +61,21 @@ test('notebook auto-sort is shared, persists and applies to cross-session toggle
   assert.equal(note.body,'- [ ] 甲\n- [x] 乙\n- [x] 丙\n')
   assert.deepEqual(events.filter(x=>x[0]==='note-auto-sort'),[['note-auto-sort',false],['note-auto-sort',true]])
 })
+
+test('session content default persists, broadcasts and preserves other settings',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-content-pref-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const file=path.join(dir,'settings.json'),methods={},events=[]
+  await fs.writeFile(file,JSON.stringify({listView:'recent',keep:123}))
+  const start=()=>require('./backend.cjs').start({dir,handle:(key,fn)=>methods[key]=v=>fn(null,v),emit:(...args)=>events.push(args)})
+  await start()
+  assert.equal(await methods['session-content-default'](),true)
+  assert.equal(await methods['session-content-default'](false),false)
+  await start()
+  assert.equal(await methods['session-content-default'](),false)
+  assert.equal(await methods['session-content-default']('invalid'),false)
+  await methods['session-content-default'](true)
+  assert.deepEqual(events,[['session-content-default',false],['session-content-default',true]])
+  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{listView:'recent',keep:123,showSessionContent:true})
+})

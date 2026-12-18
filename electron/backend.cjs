@@ -44,6 +44,10 @@ exports.start = async ({ handle, dir, emit }) => {
       if(typeof value==='boolean' && value!==(settings.noteAutoSort!==false)) await change('noteAutoSort',value,'note-auto-sort')
       return settings.noteAutoSort!==false
     })
+    handle('session-content-default', async (_, value) => {
+      if(typeof value==='boolean' && value!==(settings.showSessionContent!==false)) await change('showSessionContent',value,'session-content-default')
+      return settings.showSessionContent!==false
+    })
 
     handle('codex-hooks', async (native, action) => {
       const hooks = require('./codex-hook-settings.cjs')
