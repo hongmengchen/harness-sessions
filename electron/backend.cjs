@@ -9,7 +9,7 @@ async function git(folder, args) {
   return stdout.trim()
 }
 
-exports.start = async ({ handle, dir, emit }) => {
+exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }) => {
     const fs = require('node:fs/promises')
     let settings = {}
     const notes = require('./notebook.cjs').notebook(dir,emit,()=>settings.noteAutoSort!==false)
@@ -75,8 +75,8 @@ exports.start = async ({ handle, dir, emit }) => {
     function publishPreview() {
       emit('session-tray', [...previews.values()].flat().sort((a,b) => b.updatedAt - a.updatedAt).slice(0,5))
     }
-    const harnessHistory = createHarnessHistory({ git })
-  handle('locate',async (_,agent,id)=>{
+    const harnessHistory = createHistory({ git })
+  async function locate(agent,id){
     const {providers}=await harnessHistory.list()
     let page=providers.find(p=>p.id===agent)
     const seen=new Set()
@@ -89,6 +89,46 @@ exports.start = async ({ handle, dir, emit }) => {
       page=await harnessHistory.more(agent,page.cursor,'')
     }
     throw Error('找不到对应的本地会话')
+  }
+  handle('locate',(_,agent,id)=>locate(agent,id))
+  // Only the host may call session.* methods. Return metadata, never note bodies.
+  handle('session.context',async (_,action,data={})=>{
+    if(action==='summary'){
+      const session=await locate(data.provider,data.id)
+      const note=await notes('summary',{provider:data.provider,id:data.id})
+      return {provider:data.provider,id:data.id,title:session.title,...note}
+    }
+    if(action!=='search'||typeof data.query!=='string'||data.query.length>256 ||
+      (data.provider&&!['codex','claude','antigravity'].includes(data.provider)))throw Error('无效的会话查询')
+    const term=data.query.trim().toLocaleLowerCase()
+    const {providers}=await harnessHistory.list()
+    const sources=providers.filter(p=>!data.provider||p.id===data.provider)
+    let incomplete=sources.some(p=>p.status!=='ready'||(p.cursor!=null&&!p.indexed))
+    const extra=[]
+    if(term)for(const p of sources.filter(p=>p.status==='ready'&&p.cursor!=null&&!p.indexed)){
+      let cursor=p.cursor
+      try{
+        for(let i=0;i<3&&cursor!=null;i++){
+          const page=await harnessHistory.more(p.id,cursor,data.query)
+          extra.push({...p,sessions:page.sessions})
+          cursor=page.cursor
+        }
+        if(cursor!=null)incomplete=true
+      }catch{incomplete=true}
+    }
+    const seen=new Set()
+    const rows=[...sources,...extra].flatMap(p=>(p.sessions||[]).filter(s=>!s.archived).map(s=>({
+      provider:p.id,id:s.id,title:String(s.title||'未命名会话').slice(0,240),workspace:String(s.workspace||'').slice(0,1024),updatedAt:s.updatedAt
+    }))).filter(s=>!term||[s.title,s.workspace].some(v=>v.toLocaleLowerCase().includes(term)))
+      .filter(s=>{const key=s.provider+':'+s.id;if(seen.has(key))return false;seen.add(key);return true})
+      .sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0))
+    return {items:rows.slice(0,50),more:rows.length>50,
+      incomplete}
+  })
+  handle('pet-selection',(_,selection)=>{
+    if(selection!==null && (!selection||!['codex','claude','antigravity'].includes(selection.provider)||
+      typeof selection.id!=='string'||!selection.id||selection.id.length>512||/[\0-\x1f]/.test(selection.id)))throw Error('无效的会话选择')
+    emit('pet-selection',selection&&{provider:selection.provider,id:selection.id})
   })
   handle('harness-list', async (_, scope) => {
     const data = await harnessHistory.list()

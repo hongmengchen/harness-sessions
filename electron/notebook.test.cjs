@@ -13,6 +13,16 @@ async function fixture(t){
   return {dir,call:notebook(dir)}
 }
 const session={provider:'codex',id:randomUUID(),title:'分支开发',workspace:'demo'}
+test('pet summary reports counts without returning note content or creating notes',async t=>{
+  const {call,dir}=await fixture(t)
+  assert.deepEqual(await call('summary',session),{hasNote:false,todoCount:0})
+  assert.equal(await fs.stat(path.join(dir,'notes')).then(()=>true,()=>false),false)
+  const blank=await call('get',session)
+  await call('save',session,{revision:blank.revision,body:'私密笔记\n- [ ] 待办\n- [x] 已完成'})
+  const summary=await call('summary',session)
+  assert.deepEqual(summary,{hasNote:true,todoCount:1})
+  assert(!JSON.stringify(summary).includes('私密'))
+})
 test('temporary rename locks retry without overwriting a concurrent edit',async t=>{
   const {call}=await fixture(t)
   const blank=await call('get',session)
@@ -107,6 +117,7 @@ test('sessions share one note, attachments, tasks and search without duplicating
   const shared=await call('get',second)
   assert.equal(shared.noteId,saved.noteId)
   assert.equal(shared.body,saved.body)
+  assert.deepEqual(await call('summary',second),{hasNote:true,todoCount:1})
   assert.deepEqual(shared.sessions.map(s=>s.id),[session.id,second.id])
   assert.equal(await call('asset',second,{src}),'data:image/png;base64,'+base64)
   assert.equal((await call('list')).length,1)

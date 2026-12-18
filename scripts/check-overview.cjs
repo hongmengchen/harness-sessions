@@ -20,7 +20,9 @@ const providers=[
 ].map(p=>({...p,projects:[{...project,id:p.id+':demo'}]}))
 const codexEvents=new Map([['c1',{live:'working',at:now}],['c2',{live:'waiting',at:now}]])
 let failed=false,calls=0
+const selections=[]
 ipcMain.handle('plugin',(_,method,...args)=>{
+  if(method==='pet-selection'){selections.push(args[0]);return null}
   if(method==='notebook')return notes(...args)
   if(method==='harness-list')return {projects:providers.flatMap(p=>p.projects),providers}
   if(method==='harness-overview'){
@@ -53,6 +55,7 @@ app.whenReady().then(async()=>{
   await click('[aria-label="统计视图"]')
   await wait("document.querySelector('[data-overview-total=working]')?.textContent==='2'")
   await js("delete document.hidden")
+  await js("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'));true")
   assert.equal(await js("document.querySelector('[data-overview-total=waiting]').textContent"),'1')
   assert.equal(await js("document.querySelector('[data-overview-total=total]').textContent"),'7')
   await wait("document.querySelector('[data-overview-total=todo]')?.textContent==='3'")
@@ -69,9 +72,13 @@ app.whenReady().then(async()=>{
   if(process.env.SESSION_OVERVIEW_PREVIEW)fs.writeFileSync(process.env.SESSION_OVERVIEW_PREVIEW,(await wc.capturePage()).toPNG())
   await click('[data-overview-provider=codex] .overview-active button:first-of-type')
   await wait("document.querySelector('.session-reader h2')?.textContent==='等待确认'")
+  for(let i=0;i<40&&!selections.some(s=>s?.provider==='codex'&&s.id==='c2');i++)await delay(50)
+  assert(selections.some(s=>s?.provider==='codex'&&s.id==='c2'),'the host receives the selected session')
   assert.equal(await js("!!document.querySelector('.overview')"),false)
   await click('[aria-label="Claude Code"]')
   await click('[aria-label="统计视图"]')
+  for(let i=0;i<40&&selections.at(-1)!==null;i++)await delay(50)
+  assert.equal(selections.at(-1),null,'the host selection clears outside the conversation view')
   await wait("document.querySelector('[data-overview-total=total]')?.textContent==='7'")
   assert.equal(await js("document.querySelector('[data-overview-total=todo]').textContent"),'3','overview is global despite sidebar filters')
   await wait("!document.querySelector('[aria-label=\"刷新统计\"]').disabled")

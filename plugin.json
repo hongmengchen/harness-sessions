@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "1.20.1",
+  "version": "1.21.0",
   "description": "本地 Codex、Claude Code 与 Antigravity 会话",
   "engines": {
     "harnessDesk": "^1.0.0"
@@ -37,6 +37,8 @@
     "session.associations",
     "session.check",
     "session.signals",
+    "session.context",
+    "pet-selection",
     "notebook",
     "session.reminder",
     "antigravity-hooks",

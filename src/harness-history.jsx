@@ -764,6 +764,15 @@ export function HarnessHistory() {
   const directoryGroups = groups.filter(group => !group.named)
   const shown = groups.flatMap(group => group.sessions)
   const selected = sessions.find(session => session.key === selectedKey) || (fallback?.key===selectedKey?fallback:null)
+  useEffect(()=>{
+    const publish=()=>window.desk.invoke('pet-selection',!document.hidden&&!overview&&!todo&&selected
+      ?{provider:selected.provider,id:selected.id}:null).catch(()=>{})
+    publish()
+    const off=window.desk.on('pet-context-request',publish)
+    document.addEventListener('visibilitychange',publish)
+    window.addEventListener('focus',publish)
+    return ()=>{off?.();document.removeEventListener('visibilitychange',publish);window.removeEventListener('focus',publish)}
+  },[selected?.provider,selected?.id,overview,todo])
   const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
   const timelineTree = sideTree(shown)
   const groupNames = new Map(groups.flatMap(group=>group.sessions.map(session=>[session.key,group.name])))

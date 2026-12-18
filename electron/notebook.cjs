@@ -255,12 +255,13 @@ exports.notebook = function notebook(dir,emit=()=>{},autoSort=()=>true) {
       if(hash(bytes)!==match[1]||!validImage(bytes,match[2]))throw Error('图片校验失败')
       return 'data:image/'+match[2]+';base64,'+bytes.toString('base64')
     }
-    if(action==='get'||action==='reminder'){
+    if(action==='get'||action==='reminder'||action==='summary'){
       const note=await load(sub)
       if(action==='get'){
         const original=note.meta.provider?note.meta:identity(session)
         return {...note,noteId:owner,sessions:members(owner,original,entries)}
       }
+      if(action==='summary')return {hasNote:!!note.body.trim(),todoCount:note.items.filter(t=>!t.done).length}
       if(!note.body.trim())return null
       if(note.items.length){
         const count=note.items.filter(t=>!t.done).length
