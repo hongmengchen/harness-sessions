@@ -3,7 +3,7 @@
 body,#root,html,.harness-history{margin:0;height:100%;overflow:hidden}
 .spin{animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.harness-history{grid-template-columns:var(--split,292px) minmax(0,1fr)}
+.harness-history{grid-template-columns:max(215px,min(var(--split,360px),45vw)) minmax(0,1fr)}
 .harness-heading h1{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:600}
 .session-placeholder h2{font-size:22px;letter-spacing:-.5px;color:var(--ink);margin:4px 0 0}
 .session-placeholder p{font-size:14px;margin:0 0 12px}

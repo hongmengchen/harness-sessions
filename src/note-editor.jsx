@@ -64,11 +64,11 @@ class NoteTask extends WidgetType {
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
     if(this.block){wrapper.dataset.noteBlockGroup=String(this.block.id);wrapper.dataset.noteBlockFirst=String(this.block.first);wrapper.dataset.noteBlockLast=String(this.block.last)}
-    if(this.canSort){
+    {
       const grip=document.createElement('button')
-      grip.type='button';grip.draggable=true;grip.className='note-task-grip';grip.dataset.noteTask=String(this.from)
-      grip.title='拖动排序，或按上下方向键移动'
-      grip.setAttribute('aria-label','调整任务顺序：'+(this.label||'待办')+'。按上下方向键移动')
+      grip.type='button';grip.draggable=this.canSort;grip.className='note-task-grip';grip.dataset.noteTask=String(this.from)
+      grip.title=this.canSort?'拖动排序，长按或按 Enter 复制任务':'长按或按 Enter 复制任务'
+      grip.setAttribute('aria-label',(this.canSort?'调整任务顺序：':'复制任务：')+(this.label||'待办')+(this.canSort?'。按上下方向键移动，长按或按 Enter 复制':'。长按或按 Enter 复制'))
       grip.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>'
       wrapper.append(grip)
     }

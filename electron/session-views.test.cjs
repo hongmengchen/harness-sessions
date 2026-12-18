@@ -79,3 +79,19 @@ test('session content default persists, broadcasts and preserves other settings'
   assert.deepEqual(events,[['session-content-default',false],['session-content-default',true]])
   assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{listView:'recent',keep:123,showSessionContent:true})
 })
+
+test('task copy accepts full multiline text and validates before invoking the clipboard',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-copy-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const methods={},calls=[]
+  await require('./backend.cjs').start({dir,handle:(key,fn)=>methods[key]=fn,emit:()=>{}})
+  const native=(...args)=>{calls.push(args)}
+  const text='父任务\n  说明与子任务 🐉'
+  await methods['note-copy'](native,text)
+  assert.deepEqual(calls,[['copy',text]])
+  for(const value of ['', '   ', '含\0空字符', 'x'.repeat(1024*1024+1), null]){
+    assert.throws(()=>methods['note-copy'](native,value),/无法复制/)
+  }
+  assert.equal(calls.length,1)
+})

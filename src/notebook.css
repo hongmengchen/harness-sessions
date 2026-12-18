@@ -87,7 +87,11 @@
 .notebook .note-task-grip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:var(--muted);opacity:.55;cursor:grab;vertical-align:middle;touch-action:none}
 .notebook .note-task-grip:hover,.notebook .note-task-grip:focus-visible{background:var(--raised);color:var(--ink);opacity:1}
 .notebook .note-task-grip:active{cursor:grabbing}
+.notebook .note-task-grip[draggable=false],.notebook .note-task-grip[draggable=false]:active{cursor:pointer}
+.notebook .note-task-grip[data-holding=true]{background:var(--tint);color:var(--accent);opacity:1}
 .note-task-grip svg{display:block;pointer-events:none;fill:currentColor}
+.note-copy-feedback{position:fixed;z-index:2003;pointer-events:none;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--ink);font-size:12px;box-shadow:0 4px 14px #0003;white-space:nowrap}
+.note-copy-feedback[data-failed=true]{color:var(--warn)}
 .note-block-mode{position:absolute;right:0;top:0;display:inline-flex;gap:3px;height:20px;align-items:center;justify-content:center;border-radius:4px;color:var(--muted);font-family:inherit;font-size:11px;line-height:1.2;vertical-align:middle;background:var(--panel);padding:0 4px}
 .note-block-mode:hover,.note-block-mode:focus-within{background:var(--raised);color:var(--ink)}
 .note-block-mode.customized{color:var(--accent)}
@@ -119,11 +123,11 @@
 .note-preview pre,.note-preview table{overflow-x:auto;display:block}
 .note-preview ul{padding-left:19px}
 .note-task{position:relative;list-style:none;margin-left:-19px;padding-left:22px}
-.note-task.note-sortable{padding-left:40px}
+.note-task.note-has-grip{padding-left:40px}
 .note-task.note-block-start{padding-right:80px}
 .note-task input,.note-results input{margin:0 7px 0 0;accent-color:var(--accent);vertical-align:middle;cursor:pointer}
 .note-preview .note-task>input[type=checkbox]{position:absolute;left:0;top:calc((1.78em - 13px)/2);margin:0}
-.note-preview .note-task.note-sortable>input[type=checkbox]{left:18px}
+.note-preview .note-task.note-has-grip>input[type=checkbox]{left:18px}
 .note-preview .note-task>.note-task-grip{position:absolute;left:-1px;top:calc((1.78em - 20px)/2)}
 .note-preview .note-task>p:first-of-type{margin-top:0}
 .note-task[data-done=true]{color:var(--muted);text-decoration:line-through}

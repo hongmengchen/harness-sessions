@@ -29,6 +29,28 @@ export function checklist(body) {
   return items
 }
 
+// Copy the selected task's complete Markdown subtree, without its own list
+// marker or checkbox. Child tasks and continuation text stay with the parent.
+export function taskContent(body, marker) {
+  if(typeof body!=='string'||!Number.isSafeInteger(marker)||marker<0)return null
+  let result=null
+  function walk(node){
+    if(result!==null||node.type==='blockquote'||node.type==='code'||node.type==='html')return
+    if(node.type==='listItem'&&typeof node.checked==='boolean'){
+      const at=node.position.start.offset,lineEnd=body.indexOf('\n',at)
+      const line=body.slice(at,lineEnd<0?body.length:lineEnd)
+      const match=/^(?:[-+*]|\d+[.)])[ \t]+\[([ xX])\]/.exec(line)
+      if(match&&at+match[0].lastIndexOf('[')===marker){
+        result=body.slice(marker+3,node.position.end.offset).replace(/^[ \t]+/,'')
+        return
+      }
+    }
+    node.children?.forEach(walk)
+  }
+  walk(tree(body))
+  return result
+}
+
 // Keep list boundaries and nested subtrees from the Markdown parser. Positions
 // use UTF-16 offsets, the same units as CodeMirror and JavaScript strings.
 export function taskGroups(body) {
