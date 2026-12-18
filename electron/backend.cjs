@@ -105,6 +105,7 @@ exports.start = async ({ handle, dir, emit }) => {
     if (page) { updatePreview('codex', page.sessions); publishPreview() }
     return page
   })
+  handle('harness-overview', () => harnessHistory.overview())
   handle('harness-more', (event, provider, cursor, search) => {
     return harnessHistory.more(provider, cursor, search)
   })

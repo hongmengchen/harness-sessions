@@ -1,5 +1,6 @@
 export const api = {
   list: archived => window.desk.invoke('harness-list', archived ? 'archived' : 'active'),
+  overview: () => window.desk.invoke('harness-overview'),
   recent: () => window.desk.invoke('harness-recent'),
   more: (provider, cursor, search) => window.desk.invoke('harness-more', provider, cursor, search),
   read: (provider, id, cursor, finalOnly) => window.desk.invoke('harness-read', provider, id, cursor, finalOnly, 'latest'),
