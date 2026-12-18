@@ -15,6 +15,20 @@ test('reorders only the selected Markdown tasks and preserves CRLF and completio
   assert.deepEqual(checklist(result.body).map(item=>item.done),[true,false,false])
 })
 
+test('copies the selected task and its subtree without truncating or including siblings',async()=>{
+  const {taskContent}=await import('./note-markdown.mjs')
+  const long='很长'.repeat(180)
+  const body='> - [ ] 引用\r\n\r\n```md\r\n- [ ] 示例\r\n```\r\n\r\n- [ ] 父任务 '+long+'\r\n\r\n  详细说明 **重点**\r\n\r\n  - [ ] 子甲\r\n  - [x] 子乙\r\n\r\n- [x] 另一项\r\n'
+  assert.equal(taskContent(body,body.indexOf('[ ] 父任务')),'父任务 '+long+'\r\n\r\n  详细说明 **重点**\r\n\r\n  - [ ] 子甲\r\n  - [x] 子乙')
+  assert.equal(taskContent(body,body.indexOf('[ ] 子甲')),'子甲')
+  assert.equal(taskContent(body,body.indexOf('[x] 另一项')),'另一项')
+  assert.equal(taskContent(body,body.indexOf('[ ] 引用')),null)
+  assert.equal(taskContent(body,body.indexOf('[ ] 示例')),null)
+  assert.equal(taskContent(body,99999),null)
+  const inline='- - [ ] 内层任务\n  - [ ] 另一子项\n'
+  assert.equal(taskContent(inline,inline.indexOf('[ ] 内层任务')),'内层任务')
+})
+
 test('moves a parent as a whole and refuses moves between lists or levels',async()=>{
   const body='## 一\n- [ ] 父任务\n\n  说明和图片 ![图](assets/a.png)\n\n  - [ ] 子甲\n  - [x] 子乙\n\n- [x] 另一项\n\n## 二\n- [ ] 其他甲\n- [ ] 其他乙\n'
   const result=await move(body,'[ ] 父任务','[x] 另一项','after')

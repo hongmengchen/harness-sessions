@@ -130,6 +130,10 @@ exports.start = async ({ handle, dir, emit }) => {
     if (typeof ref !== 'string' || !ref || ref.length > 4096 || /[\u0000-\u0020\u007f]/.test(ref)) throw new Error('无法复制该引用。')
     return event('copy',ref)
   })
+  handle('note-copy', (native, text) => {
+    if(typeof text!=='string'||!text.trim()||text.includes('\0')||Buffer.byteLength(text,'utf8')>1024*1024)throw Error('待办内容为空或过大，无法复制。')
+    return native('copy',text)
+  })
   handle('open-project', (_, folder, target) => require('./open-project.cjs').openProject(folder, target))
   handle('harness-open-link', async (event, href) => {
     const url = typeof href === 'string' && href.length <= 2048 && /^https?:\/\//i.test(href) ? URL.parse(href) : null

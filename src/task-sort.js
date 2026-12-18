@@ -1,4 +1,6 @@
-import {moveTask,taskGroups} from '../electron/note-markdown.mjs'
+import {moveTask,taskContent,taskGroups} from '../electron/note-markdown.mjs'
+
+const HOLD_MS=700, HOLD_MOVE=8
 
 export function sortableMarkers(body){
   return new Set(taskGroups(body).filter(group=>group.rows.filter(row=>row.marker!==null).length>1)
@@ -12,11 +14,62 @@ export function installTaskSorting(root,{read,apply,rect}){
   const live=doc.createElement('div')
   live.className='note-sort-live';live.setAttribute('aria-live','polite')
   doc.body.append(live)
-  let drag=null,indicator=null,ghost=null,decorated=[]
+  let drag=null,indicator=null,ghost=null,decorated=[],press=null,feedback=null,feedbackTimer=null,disposed=false
   const announce=text=>{live.textContent='';requestAnimationFrame(()=>{live.textContent=text})}
   const handleFor=marker=>root.querySelector('[data-note-task="'+marker+'"]')
   const rowFor=handle=>handle?.closest('.cm-line, li.note-task')
   const targetHandle=event=>event.target instanceof Element?event.target.closest('[data-note-task]'):null
+  function cancelPress(){
+    if(!press)return
+    clearTimeout(press.timer);press.handle.removeAttribute('data-holding');press=null
+  }
+  function showCopyStatus(handle,message,failed=false){
+    if(disposed||!handle.isConnected)return
+    announce(message)
+    clearTimeout(feedbackTimer);feedback?.remove()
+    feedback=doc.createElement('div');feedback.className='note-copy-feedback';feedback.dataset.failed=String(failed)
+    feedback.setAttribute('aria-hidden','true');feedback.textContent=message;doc.body.append(feedback)
+    const bounds=handle.getBoundingClientRect(),width=feedback.getBoundingClientRect().width
+    const left=bounds.left-width-8>=4?bounds.left-width-8:bounds.right+8
+    feedback.style.left=Math.max(4,Math.min(innerWidth-width-4,left))+'px'
+    feedback.style.top=Math.max(4,Math.min(innerHeight-32,bounds.top-2))+'px'
+    feedbackTimer=setTimeout(()=>{feedback?.remove();feedback=null},2000)
+  }
+  async function copyTask(handle,marker,body){
+    if(disposed||!handle.isConnected||!handle.getClientRects().length)return
+    if(read()!==body){showCopyStatus(handle,'笔记已变化，请重新操作',true);return}
+    try{
+      const text=taskContent(body,marker)
+      if(!text?.trim()){showCopyStatus(handle,'待办内容为空',true);return}
+      await window.desk.invoke('note-copy',text)
+      showCopyStatus(handle,'已复制待办')
+    }catch{showCopyStatus(handle,'复制失败，请重试',true)}
+  }
+  function down(event){
+    if(event.button!==0||event.isPrimary===false||drag)return
+    const handle=targetHandle(event)
+    if(!handle||!root.contains(handle))return
+    cancelPress()
+    const marker=Number(handle.dataset.noteTask),body=read()
+    if(!Number.isSafeInteger(marker))return
+    press={handle,marker,body,id:event.pointerId,x:event.clientX,y:event.clientY}
+    handle.dataset.holding='true'
+    const current=press
+    current.timer=setTimeout(()=>{
+      if(press!==current)return
+      current.handle.removeAttribute('data-holding');press=null
+      void copyTask(current.handle,current.marker,current.body)
+    },HOLD_MS)
+  }
+  function move(event){
+    if(press&&event.pointerId===press.id&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>HOLD_MOVE)cancelPress()
+  }
+  function up(event){if(press&&event.pointerId===press.id)cancelPress()}
+  function out(event){if(press&&event.pointerId===press.id&&!event.relatedTarget)cancelPress()}
+  function visibility(){if(doc.hidden)cancelPress()}
+  function contextMenu(event){
+    if(press&&targetHandle(event)===press.handle){event.preventDefault();event.stopPropagation()}
+  }
   function clearVisual(removeIndicator=true){
     for(const el of decorated){el.classList.remove('note-sort-source','note-sort-ripple');el.style.removeProperty('--sort-shift');el.style.removeProperty('--sort-delay')}
     decorated=[]
@@ -48,7 +101,13 @@ export function installTaskSorting(root,{read,apply,rect}){
   }
   function key(event){
     const handle=targetHandle(event)
-    if(!handle||!root.contains(handle)||!['ArrowUp','ArrowDown'].includes(event.key))return
+    if(!handle||!root.contains(handle)||event.isComposing)return
+    if((event.key==='Enter'||event.key===' ')&&!event.repeat&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+      event.preventDefault();event.stopPropagation();cancelPress()
+      void copyTask(handle,Number(handle.dataset.noteTask),read())
+      return
+    }
+    if(!handle.draggable||!['ArrowUp','ArrowDown'].includes(event.key))return
     const marker=Number(handle.dataset.noteTask),body=read()
     const group=taskGroups(body).find(g=>g.rows.some(r=>r.marker===marker))
     if(!group)return
@@ -59,6 +118,7 @@ export function installTaskSorting(root,{read,apply,rect}){
     commit(body,marker,next.marker,event.key==='ArrowUp'?'before':'after')
   }
   function start(event){
+    cancelPress()
     const handle=targetHandle(event)
     if(!handle||!root.contains(handle))return
     const marker=Number(handle.dataset.noteTask),body=read()
@@ -149,8 +209,11 @@ export function installTaskSorting(root,{read,apply,rect}){
   }
   function outside(event){if(drag&&!root.contains(event.target)){clearVisual();drag.target=null;if(ghost)ghost.hidden=true}}
   function escape(event){
+    if(press&&event.key==='Escape'){event.stopPropagation();cancelPress();announce('已取消复制');return}
     if(drag&&event.key==='Escape'){event.stopPropagation();clear();announce('已取消移动')}
   }
+  root.addEventListener('pointerdown',down,true)
+  root.addEventListener('contextmenu',contextMenu,true)
   root.addEventListener('keydown',key,true)
   root.addEventListener('dragstart',start,true)
   root.addEventListener('dragover',over,true)
@@ -159,8 +222,16 @@ export function installTaskSorting(root,{read,apply,rect}){
   doc.addEventListener('dragend',clear,true)
   doc.addEventListener('dragover',outside,true)
   doc.addEventListener('keydown',escape,true)
+  doc.addEventListener('pointermove',move,true)
+  doc.addEventListener('pointerout',out,true)
+  doc.addEventListener('pointerup',up,true)
+  doc.addEventListener('pointercancel',up,true)
+  doc.addEventListener('visibilitychange',visibility)
+  doc.defaultView.addEventListener('blur',cancelPress)
   return ()=>{
-    clear();live.remove()
+    disposed=true;cancelPress();clear();clearTimeout(feedbackTimer);feedback?.remove();live.remove()
+    root.removeEventListener('pointerdown',down,true)
+    root.removeEventListener('contextmenu',contextMenu,true)
     root.removeEventListener('keydown',key,true)
     root.removeEventListener('dragstart',start,true)
     root.removeEventListener('dragover',over,true)
@@ -169,5 +240,11 @@ export function installTaskSorting(root,{read,apply,rect}){
     doc.removeEventListener('dragend',clear,true)
     doc.removeEventListener('dragover',outside,true)
     doc.removeEventListener('keydown',escape,true)
+    doc.removeEventListener('pointermove',move,true)
+    doc.removeEventListener('pointerout',out,true)
+    doc.removeEventListener('pointerup',up,true)
+    doc.removeEventListener('pointercancel',up,true)
+    doc.removeEventListener('visibilitychange',visibility)
+    doc.defaultView.removeEventListener('blur',cancelPress)
   }
 }

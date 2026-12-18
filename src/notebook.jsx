@@ -129,9 +129,9 @@ function PreviewItem({node,children}){
   const task=items.find(t=>t.start===node.position?.start.offset)
   const sortable=task&&markers.has(task.pos-1)
   const info=task&&blocks.get(task.pos-1),block=info?.first?info.block:null
-  return <li className={task?'note-task'+(sortable?' note-sortable':'')+(block?' note-block-start':'')+(info?.first?' note-block-first':'')+(info?.last?' note-block-last':''):''} data-note-block-group={info?.id} data-task={task?.pos} data-done={task?.done}>
-    {sortable&&<button type="button" className="note-task-grip" draggable data-note-task={task.pos-1}
-      title="拖动排序，或按上下方向键移动" aria-label={'调整任务顺序：'+(task.label||'待办')+'。按上下方向键移动'}><GripVertical size={14}/></button>}
+  return <li className={task?'note-task note-has-grip'+(sortable?' note-sortable':'')+(block?' note-block-start':'')+(info?.first?' note-block-first':'')+(info?.last?' note-block-last':''):''} data-note-block-group={info?.id} data-task={task?.pos} data-done={task?.done}>
+    {task&&<button type="button" className="note-task-grip" draggable={!!sortable} data-note-task={task.pos-1}
+      title={sortable?'拖动排序，长按或按 Enter 复制任务':'长按或按 Enter 复制任务'} aria-label={(sortable?'调整任务顺序：':'复制任务：')+(task.label||'待办')+(sortable?'。按上下方向键移动，长按或按 Enter 复制':'。长按或按 Enter 复制')}><GripVertical size={14}/></button>}
     {block&&<span className={'note-block-mode'+(block.mode==='inherit'?'':' customized')} title={'待办块自动排序：'+(block.mode==='inherit'?'跟随全局（'+(autoSort?'开启':'关闭')+'）':block.mode==='on'?'开启':'关闭')}><SlidersHorizontal size={14}/><span>{block.mode==='inherit'?'跟随全局':block.mode==='on'?'开启':'关闭'}</span>
       <select aria-label={'待办块排序：'+(task.label||'待办')} value={block.mode} onChange={e=>changeBlock(task.pos-1,e.target.value)}>
         <option value="inherit">跟随全局</option><option value="on">开启</option><option value="off">关闭</option>
