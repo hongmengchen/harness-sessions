@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/icon.png" width="88" height="88" alt="Harness Sessions Logo">
+  <img src="assets/icon.svg" width="88" height="88" alt="Harness Sessions Logo">
 </p>
 
 <h1 align="center">Harness Sessions</h1>
 
-<p align="center">按项目搜索和阅读本机的 Codex、Claude Code 与 Antigravity 会话。</p>
+<p align="center">浏览本机 Codex、Claude Code 与 Antigravity 会话，记录笔记、待办与关联会话。</p>
 
 <p align="center">
   <a href="https://github.com/hongmengchen/harness-sessions/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/hongmengchen/harness-sessions?color=08796f&amp;label=release"></a>
@@ -16,10 +16,9 @@
   <a href="https://github.com/hongmengchen/harness-sessions/releases/latest"><strong>下载 Windows x64 安装包</strong></a> · <a href="https://github.com/hongmengchen/harness-desk">在 Harness Desk 中使用</a> · <a href="https://github.com/hongmengchen/harness-sessions/issues/new/choose">反馈问题</a> · <a href="CONTRIBUTING.md">参与贡献</a>
 </p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
-  <img src="docs/preview.png" width="100%" alt="Harness Sessions · 按项目检索会话与阅读最终消息（示例数据）">
-</picture>
+![Harness Sessions 会话与笔记](docs/screenshot.png)
+
+*当前界面截图，展示隔离的示例数据。* · [品牌资产](docs/brand/README.md)
 
 ## 终端和脚本
 
