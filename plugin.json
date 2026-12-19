@@ -4,7 +4,7 @@
   "version": "1.24.0",
   "description": "本地 Codex、Claude Code 与 Antigravity 会话",
   "engines": {
-    "harnessDesk": "^1.0.0"
+    "harnessDesk": "^1.12.0"
   },
   "ui": "dist/index.html",
   "backend": "electron/backend.cjs",
@@ -33,6 +33,7 @@
     "harness-change",
     "harness-copy-ref",
     "note-copy",
+    "note-copy-image",
     "harness-open-link",
     "locate",
     "session.associations",

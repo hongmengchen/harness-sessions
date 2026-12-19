@@ -185,6 +185,13 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
     if(typeof text!=='string'||!text.trim()||text.includes('\0')||Buffer.byteLength(text,'utf8')>1024*1024)throw Error('待办内容为空或过大，无法复制。')
     return native('copy',text)
   })
+  handle('note-copy-image',async (native,session,src,base64) => {
+    if(typeof src!=='string'||!/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src)||
+       typeof base64!=='string'||!base64||base64.length>Math.ceil(32*1024*1024/3)*4)throw Error('图片无效或过大，无法复制。')
+    // Resolve and verify this note's attachment before requesting a clipboard write.
+    await notes('asset',session,{src})
+    return native('copy-image',base64)
+  })
   handle('open-project', (_, folder, target) => require('./open-project.cjs').openProject(folder, target))
   handle('harness-open-link', async (event, href) => {
     const url = typeof href === 'string' && href.length <= 2048 && /^https?:\/\//i.test(href) ? URL.parse(href) : null

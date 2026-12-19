@@ -6,6 +6,7 @@ import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electro
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
 import {browserSourceOffset,noteTextPositions} from './note-caret.js'
+import {useNoteImageMenu} from './note-image-menu.jsx'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -107,7 +108,7 @@ function Picture({session,src,alt,assetScope}){
       .catch(()=>{if(live)set({key:assetScope,src,error:true})})
     return ()=>{live=false}
   },[src,assetScope])
-  if(current?.url)return <img src={current.url} alt={alt||'截图'}/>
+  if(current?.url)return <img src={current.url} alt={alt||'截图'} data-note-image={src} tabIndex={0} title="右键复制图片"/>
   if(valid&&!current?.error)return <span className="note-image-loading">图片加载中…</span>
   return <span>〔{alt||'图片'} · {valid?'附件不可用':'仅显示本笔记附件'}〕</span>
 }
@@ -430,6 +431,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const items=React.useMemo(()=>checklist(body),[body])
   const done=items.filter(t=>t.done).length
   const assetScope=JSON.stringify([key,note?.noteId,note?.sessions?.map(s=>s.provider+':'+s.id)])
+  const imageMenu=useNoteImageMenu(session,JSON.stringify([assetScope,tab,edit,source]))
   function size(n){
     const value=Math.max(278,Math.min(580,n))
     resize(value);localStorage.setItem('note.width',String(value))
@@ -490,7 +492,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     e.preventDefault();selectTab(next);requestAnimationFrame(()=>tabButtons.current[next]?.focus())
   }
   const isSessionDrag=e=>Array.from(e.dataTransfer?.types||[]).includes(SESSION_DRAG_TYPE)
-  return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏"
+  return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏" onContextMenuCapture={imageMenu.open}
     onDragEnter={e=>{if(isSessionDrag(e)){e.preventDefault();dragDepth.current++;setDragging(true);if(tab!=='links')selectTab('links')}}}
     onDragOver={e=>{if(isSessionDrag(e)){e.preventDefault();e.dataTransfer.dropEffect='link'}}}
     onDragLeave={e=>{if(isSessionDrag(e)&&--dragDepth.current<=0){dragDepth.current=0;setDragging(false)}}}
@@ -562,5 +564,6 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
       return {revision:state.current.rev,noteId:state.current.noteId}
     }}/>:<section id="note-panel-links" role="tabpanel" aria-labelledby="note-tab-links" hidden={tab!=='links'} className="note-links">{error?'无法读取笔记':'正在读取笔记…'}</section>}
     <dl id="note-panel-details" role="tabpanel" aria-labelledby="note-tab-details" hidden={tab!=='details'}>{details}</dl>
+    {imageMenu.popup}
   </aside>
 }
