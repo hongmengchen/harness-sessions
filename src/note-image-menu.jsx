@@ -37,7 +37,7 @@ export function useNoteImageMenu(session,scope){
   function close(){serial.current++;clearTimeout(timer.current);setMenu(null)}
   useEffect(()=>{close()},[scope])
   useEffect(()=>()=>{serial.current++;clearTimeout(timer.current)},[])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!menu)return
     const outside=e=>{if(!panel.current?.contains(e.target))close()}
     const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();if(menu.image.isConnected)menu.image.focus({preventScroll:true})}}
