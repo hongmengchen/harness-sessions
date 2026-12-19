@@ -270,7 +270,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
                 <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'terminal').catch(e=>setLinkError(ipcMessage(e)))}>在终端中打开</button>
                 <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'vscode').catch(e=>setLinkError(ipcMessage(e)))}>在 VS Code 中打开</button>
               </>}
-              {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(ipcMessage(e)))}>关联清理</button>}
+              {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(ipcMessage(e)))}>关联审查</button>}
               {session.orphan ? <span>仅保留笔记</span> : session.provider === 'antigravity' ?
           <button className="session-updated" aria-expanded={guide} onClick={() => setGuide(!guide)}>如何删除</button> : <>
           <button className="session-updated" disabled={changing} onClick={() => change(session.archived ? 'unarchive' : 'archive')}>

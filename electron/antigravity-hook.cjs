@@ -35,15 +35,22 @@ async function manage(native,dir,action,home=path.join(process.env.GEMINI_CLI_HO
   if(!config||Array.isArray(config)||typeof config!=='object')throw Error('无法合并 hooks.json')
   const present=Object.hasOwn(config,name)
   const prefix=path.join(dir,'hooks',generation===2?'agy-v2-':'agy-')
-  const registered=config[name]?.Stop?.[0]?.command
-  if(present && (generation===2 ? !registered?.includes('"'+prefix) : registered?.includes('agy-v2-'))){
-    const note='另一个版本或配置目录已注册状态 Hook，请在原版本中管理。'
+  // Removal deletes the entire named section. Never infer its ownership
+  // from the first command in a mixed v1/v2 array.
+  const block=config[name], stop=block?.Stop
+  const commandPath=typeof stop?.[0]?.command==='string' &&
+    stop[0].command.match(/^"[^"]+" "([^"]+)" --hmck-agy-status$/)?.[1]
+  const normalize=value=>process.platform==='win32'?path.normalize(value).toLowerCase():value
+  const owned=Array.isArray(stop) && stop.length===1 && Object.keys(block).length===1 &&
+    stop[0]?.type==='command' && commandPath && normalize(commandPath).startsWith(normalize(prefix)) &&
+    /^[a-f0-9]{16}\.cjs$/.test(normalize(commandPath).slice(normalize(prefix).length))
+  if(present && !owned){
+    const note='另一个版本或配置目录已注册状态 Hook，或当前配置含混合条目。请先核对原配置。'
     if(action==='status')return {present:true,foreign:true,note}
     throw Error(note)
   }
   if(action==='status')return {present}
   if(!['install','remove'].includes(action))throw Error('无效的 Hook 操作')
-  if(present && !config[name]?.Stop?.[0]?.command?.endsWith(' --hmck-agy-status'))throw Error('同名 Hook 已存在，请先核对')
   const install=action==='install'
   if(present===install)return {present}
   const source=await contents(__filename)

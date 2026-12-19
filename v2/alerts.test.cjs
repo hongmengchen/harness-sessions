@@ -124,3 +124,63 @@ test('overlap collects delayed verdicts once, skips disabled intervals and match
   rows.push({...second,id:randomUUID(),at:now+36000})
   assert.deepEqual(await poll(now+38000),[])
 })
+
+test('Codex second precision, interrupted turns and delayed duplicate stops do not create false completions',async t=>{
+  const {root,now,since,hook}=await fixture(t)
+  const at=Math.floor(now/1000)*1000-1000
+  const id=randomUUID(),turnId=randomUUID()
+  let rows=[]
+  const poll=createSessionAlerts(root,{clock:()=>now,signals:()=>rows})
+  await hook('codex','done',{id,turnId:null,at:at-50})
+  assert.equal((await poll(since)).length,1)
+  rows=[{id,at,turnId,live:'done'}]
+  assert.deepEqual(await poll(since),[])
+  const stopped=await hook('codex','done',{at:at+10})
+  rows.push({...stopped,at,live:'stopped'})
+  assert.deepEqual(await poll(since),[])
+  assert.deepEqual(await poll(since),[])
+  const next=await hook('codex','done',{id,at:at+20})
+  rows=[{...next,at,live:'done'}]
+  assert.deepEqual((await poll(since)).map(a=>a.data.id),[id])
+  assert.deepEqual(await poll(since),[])
+})
+
+test('same-second indexed verdict cannot alternate with the previous turn on overlapping polls',async t=>{
+  const {root,now,since,hook}=await fixture(t)
+  const at=Math.floor(now/1000)*1000-1000
+  const previous=await hook('codex','done',{at})
+  const current={...previous,at,turnId:randomUUID(),live:'failed'}
+  const poll=createSessionAlerts(root,{clock:()=>now,signals:()=>[current]})
+  assert.deepEqual((await poll(since)).map(a=>a.message),['执行失败'])
+  assert.deepEqual(await poll(since),[])
+})
+
+test('more than twelve simultaneous reminders drain once while they are still fresh',async t=>{
+  const {root,now,since,hook}=await fixture(t)
+  const poll=createSessionAlerts(root,{clock:()=>now,signals:()=>[]})
+  for(let i=0;i<14;i++)await hook('claude','waiting',{at:now-i})
+  const first=await poll(since),second=await poll(now)
+  assert.equal(first.length,12)
+  assert.equal(second.length,2)
+  assert.equal(new Set([...first,...second].map(a=>a.data.id)).size,14)
+  assert.deepEqual(await poll(now),[])
+})
+
+test('an older Hook without turn IDs can still report a new request after completion',async t=>{
+  const {root,now,since,hook}=await fixture(t)
+  const poll=createSessionAlerts(root,{clock:()=>now,signals:()=>[]})
+  const session={id:randomUUID(),turnId:null}
+  await hook('codex','done',{...session,at:now-3000})
+  assert.equal((await poll(since)).length,1)
+  await hook('codex','waiting',{...session,at:now-2000})
+  assert.deepEqual((await poll(since)).map(a=>a.message),['等待确认'])
+  assert.deepEqual(await poll(since),[])
+})
+
+test('a legacy snapshot without turn metadata is never replayed by an overlapping poll',async t=>{
+  const {root,now,since,hook}=await fixture(t)
+  const poll=createSessionAlerts(root,{clock:()=>now,signals:()=>[]})
+  for(const agent of ['claude','antigravity'])await hook(agent,'done',{turnId:null})
+  assert.equal((await poll(since)).length,2)
+  assert.deepEqual(await poll(now),[])
+})

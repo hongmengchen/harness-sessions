@@ -112,3 +112,26 @@ test('one index covers deep chains, cycles, missing parents and provider boundar
   assert.equal(reads,built)
   assert.equal(tree.roots.length,5)
 })
+
+test('Antigravity does not remove a shared block containing hooks from both generations',async t=>{
+  const {root,dir}=await fixture(t)
+  const {manage}=require('../electron/antigravity-hook.cjs')
+  const file=path.join(root,'hooks.json')
+  const apply=(d,generation,action)=>manage(async()=>({response:1}),d,action,root,async()=>({file:process.execPath}),generation)
+  const old=path.join(root,'old')
+  await apply(old,1,'install')
+  const legacy=JSON.parse(await fs.readFile(file,'utf8'))
+  await apply(old,1,'remove')
+  await apply(dir,2,'install')
+  const config=JSON.parse(await fs.readFile(file,'utf8'))
+  const name='hmck-harness-sessions'
+  config[name].Stop.push(legacy[name].Stop[0])
+  for(const [folder,generation] of [[dir,2],[old,1]]){
+    const mixed=JSON.stringify(config)
+    await fs.writeFile(file,mixed)
+    assert.equal((await apply(folder,generation,'status')).foreign,true)
+    await assert.rejects(apply(folder,generation,'remove'),/另一个版本|混合/)
+    assert.equal(await fs.readFile(file,'utf8'),mixed)
+    config[name].Stop.reverse()
+  }
+})

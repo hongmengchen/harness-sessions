@@ -40,6 +40,30 @@ function remember(map,key,value) {
   if(map.size>1024)map.delete(map.keys().next().value)
 }
 
+function sameTurn(a,b) {
+  if(a.turnId && b.turnId)return a.turnId===b.turnId
+  if(!a.turnId && !b.turnId && a.at===b.at && a.live===b.live)return true
+  if(!terminal.has(a.live)||!terminal.has(b.live))return a.live===b.live && a.turnId===b.turnId
+  // Stop can precede the SQLite commit by a fraction of a second. Its
+  // timestamp may straddle the boundary where SQLite rounds down.
+  return a.provider==='codex' && Math.abs(a.at-b.at)<=1000
+}
+
+function prefer(old,row) {
+  if(!old)return row
+  if(sameTurn(old,row)){
+    if(terminal.has(old.live)){
+      // Retain the indexed identity so a distinct, fast next turn still wins.
+      if(!old.turnId && row.turnId && old.live===row.live)return {...row,at:Math.max(old.at,row.at)}
+      // An interruption or failure vetoes the generic Stop snapshot.
+      if(old.live!=='done' || !['failed','stopped'].includes(row.live))return old
+    }
+    if(row.indexed)row.at=Math.max(old.at,row.at)
+  }
+  if(row.at<old.at || (row.at===old.at && old.indexed && !row.indexed))return old
+  return row
+}
+
 function createSessionAlerts(dir,{signals=turnSignals,notes=notebook(dir),clock=Date.now}={}) {
   const latest=new Map(),plainNotes=new Map()
   let first,previous,reading=false
@@ -63,31 +87,30 @@ function createSessionAlerts(dir,{signals=turnSignals,notes=notebook(dir),clock=
           rows.push({provider:'codex',id:row.id,turnId:row.turnId,at:row.at,live:row.live,indexed:true})
         }
       } catch { /* missing or older Codex database; Hooks still work */ }
-      const changed=new Map()
-      for(const [key,row] of latest)if(now-row.at>=ttl)latest.delete(key)
+      // Merge both sources before updating delivery state. Otherwise a stale
+      // hook and the latest indexed turn can alternate on every overlap.
+      const current=new Map()
       for(const row of rows){
-        const key=row.provider+':'+row.id,old=latest.get(key)
-        // Older Codex Hooks may omit the turn id. Correlate a terminal
-        // snapshot only with an indexed verdict in that same second.
-        const same=old && ((row.turnId && row.turnId===old.turnId) ||
-          (row.provider==='codex' && !!row.indexed!==!!old.indexed &&
-           (!row.turnId || !old.turnId) && terminal.has(row.live) && terminal.has(old.live) &&
-           Math.floor(row.at/1000)===Math.floor(old.at/1000)))
-        if(same && terminal.has(old.live) && !(old.live==='done' && row.live==='failed'))continue
-        if(same && row.indexed)row.at=Math.max(row.at,old.at)
-        if(old && row.at<old.at)continue
-        if(old && old.live===row.live && old.turnId===row.turnId){
-          old.at=row.at
-          continue
+        const key=row.provider+':'+row.id
+        current.set(key,prefer(current.get(key),row))
+      }
+      for(const [key,row] of latest)if(now-row.at>=ttl)latest.delete(key)
+      const fresh=[]
+      for(const [key,row] of current){
+        const old=latest.get(key)
+        const next=prefer(old,row)
+        if(next!==old){
+          next.delivered=old?.live===next.live && sameTurn(old,next) && old.delivered
+          remember(latest,key,next)
         }
-        remember(latest,key,row)
-        changed.set(key,row)
+        if(!next.delivered && next.at>since && Object.hasOwn(labels,next.live))fresh.push(next)
       }
       const order=['waiting','failed','done']
-      const fresh=[...changed.values()].filter(row=>Object.hasOwn(labels,row.live))
-        .sort((a,b)=>order.indexOf(a.live)-order.indexOf(b.live)||b.at-a.at).slice(0,12)
+      fresh.sort((a,b)=>order.indexOf(a.live)-order.indexOf(b.live)||b.at-a.at)
       const alerts=[]
-      for(const {provider,id,live} of fresh){
+      for(const row of fresh.slice(0,12)){
+        const {provider,id,live}=row
+        row.delivered=true
         const data={provider,id,status:live}
         let message=labels[live]
         if(live==='done'){
