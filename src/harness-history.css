@@ -42,11 +42,12 @@
 .session-settings summary { list-style: none; cursor: pointer; }
 .session-settings summary::-webkit-details-marker { display: none; }
 .session-settings[open] summary { background: var(--line); color: var(--accent); }
-.session-settings-panel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(280px, calc(var(--split, 292px) - 24px), calc(100vw - 24px)); padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); box-shadow: 0 8px 28px #0003; }
+.session-settings-panel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(280px, calc(var(--split, 292px) - 24px), calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow-y: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); box-shadow: 0 8px 28px #0003; }
 .session-settings-panel>strong { font-size: 13px; }
 .session-settings-panel label { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; font-size: 13px; cursor: pointer; }
 .session-settings-panel label span { flex: 1; min-width: 0; }
 .session-settings-panel small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.5; }
+.session-settings-panel .note-pin-options { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--line); }
 .session-settings-panel input { appearance: none; flex: none; width: 34px; height: 20px; margin: 3px 0 0; padding: 3px; border: 0; border-radius: 10px; background: var(--muted); cursor: pointer; }
 .session-settings-panel input:checked { background: var(--accent); }
 .session-settings-panel input::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--base); }
