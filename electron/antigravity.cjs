@@ -60,29 +60,41 @@ async function readPage(file, cursor = 0, finalOnly = false, limit = 40) {
   const messages = []
   let offset = cursor || 0
   const input = createReadStream(file, { start: offset })
-  let pending = Buffer.alloc(0)
-  function consume(bytes) {
+  // Keep slices until the line ends. Copying a growing prefix on every chunk
+  // makes a single multi-MiB tool record quadratic.
+  const fragments = []
+  let length = 0
+  function append(part) {
+    if (!part.length) return
+    length += part.length
+    if (length > 16 * 1024 * 1024) throw Error('Antigravity 单条记录过大。')
+    fragments.push(part)
+  }
+  function consume() {
+    if (!length) return
+    const bytes = fragments.length === 1 ? fragments[0] : Buffer.concat(fragments, length)
+    fragments.length = length = 0
     let row
     try { row = JSON.parse(bytes.toString('utf8')) } catch { return }
+    if (!row || typeof row !== 'object') return
     const result = message(row, finalOnly)
     if (result) messages.push(result)
   }
   try {
     for await (const chunk of input) {
-      const data = pending.length ? Buffer.concat([pending, chunk]) : chunk
       let start = 0
-      for (let end; (end = data.indexOf(10, start)) !== -1;) {
-        consume(data.subarray(start, end))
-        offset += end - start + 1
+      for (let end; (end = chunk.indexOf(10, start)) !== -1;) {
+        append(chunk.subarray(start, end))
+        offset += length + 1
+        consume()
         start = end + 1
         if (messages.length >= limit || offset - (cursor || 0) >= 4 * 1024 * 1024) {
           return { messages, cursor: offset < (await stat(file)).size ? offset : null }
         }
       }
-      pending = data.subarray(start)
-      if (pending.length > 16 * 1024 * 1024) throw Error('Antigravity 单条记录过大。')
+      append(chunk.subarray(start))
     }
-    if (pending.length) consume(pending)
+    consume()
     return { messages, cursor: null }
   } finally { input.destroy() }
 }
@@ -112,6 +124,13 @@ async function projectSettings(base,storage) {
     sort:prefs?.projectsFolderSortBy || (prefs?.projectsOrder?'manual':'last_updated')}
 }
 
+function shortTitle(text) {
+  if (!text) return '未命名会话'
+  const title = text.replace(/\s+/g,' ').slice(0,160)
+  // Even a short USER_REQUEST can be a slice of multi-MiB metadata in V8.
+  return Buffer.from(title, 'utf16le').toString('utf16le')
+}
+
 function createAntigravity(base, storage) {
   if(!base) {
     base=path.join(process.env.GEMINI_CLI_HOME || homedir(),'.gemini')
@@ -121,6 +140,7 @@ function createAntigravity(base, storage) {
   let records = new Map()
   async function list() {
     const next = new Map()
+    const sessions = []
     const prefs=await projectSettings(base,storage)
     let available = !!prefs.projects.length
     let desktopIndex = false
@@ -138,34 +158,48 @@ function createAntigravity(base, storage) {
       for (const row of rows) {
         const { id } = row
         if (!uuid.test(id) || row.nesting_depth > 0) continue
+        const existing = next.get(id)
+        if (existing?.file) continue
         const log = await transcript(root, id)
-        if (next.has(id)) {
+        if (existing) {
           // An additional log may fill in missing text, but must not overwrite desktop metadata.
-          if (log && !next.get(id).file) {
-            next.get(id).file = log.file
-            next.get(id).session.summaryOnly = false
+          if (log) {
+            existing.file = log.file
+            sessions[existing.index].summaryOnly = false
           }
           continue
         }
         if (!log && !row.step_count && !row.title && !row.preview && !row.projectId) continue
         let title = row.title?.trim() || row.preview?.trim()
+        let titleRevision
         if (!title && log) {
-          const page = await readPage(log.file, 0, true, 1).catch(() => null)
-          title = page?.messages[0]?.blocks[0]?.text
+          // Cache only the short fallback title for this exact file revision.
+          // Rebuild membership and desktop metadata on every refresh.
+          const { dev, ino, size, mtimeMs, ctimeMs } = log.info
+          titleRevision = [dev, ino, size, mtimeMs, ctimeMs].join(':')
+          const previous = records.get(id)
+          if (previous?.file === log.file && previous.titleRevision === titleRevision) {
+            title = previous.title
+          } else {
+            const page = await readPage(log.file, 0, true, 1).catch(() => null)
+            if (!page) titleRevision = undefined
+            title = page?.messages[0]?.blocks[0]?.text
+          }
         }
         const roots=parse(row.workspace_uris,[]).map(workspace).filter(Boolean)
         const session = {
-          id, title: title?.replace(/\s+/g,' ').slice(0,160) || '未命名会话',
+          id, title: shortTitle(title),
           workspace: roots[0] || '', roots, nativeProject:row.projectId,
           updatedAt: Date.parse(row.last_modified_time?.replace(' ', 'T')) || log?.info.mtimeMs || 0,
           ...(desktopIndex && (folder !== 'antigravity' || !known.has(id)) && { supplemental: true }),
           summaryOnly: !log, canResume: folder === 'antigravity-cli'
         }
-        next.set(id, { session, file: log?.file })
+        next.set(id, { index: sessions.length, file: log?.file, titleRevision, title: titleRevision && session.title })
+        sessions.push(session)
       }
     }
     records = next
-    const data=directoryProjects('antigravity',[...next.values()].map(r=>r.session),prefs.projects)
+    const data=directoryProjects('antigravity',sessions,prefs.projects)
     data.projects=orderProjects(data.projects,data.sessions,prefs.sort,prefs.pins,prefs.order)
       .sort((a,b) => Number(!!a.supplemental) - Number(!!b.supplemental))
     return { available: available || !!next.size, ...data }

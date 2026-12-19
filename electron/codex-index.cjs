@@ -6,7 +6,7 @@ const { directoryKey } = require('./harness-projects.cjs')
 
 // Paginated Codex threads may not have rollout files. Only read metadata.
 // If the internal schema changes, fall back to the App Server.
-function snapshot(home) {
+function snapshot(home, scope) {
   const { DatabaseSync } = require('node:sqlite')
   const db = new DatabaseSync(path.join(home, 'state_5.sqlite'), { readOnly: true })
   try {
@@ -23,14 +23,12 @@ function snapshot(home) {
     const pinned = columns.has('is_pinned') ? 'is_pinned AS pinned,' : ''
     const created = columns.has('created_at_ms') ? 'created_at_ms' : 'NULL'
     const attached = columns.has('attached_thread_parent_id') ? 'attached_thread_parent_id' : 'NULL'
-    const threads = db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
+    const select = archived => db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
       ${section} ${pinned} ${attached} AS attachedToThreadId, name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
-      FROM threads WHERE archived=0 AND source IN ('cli','vscode','exec','appServer','app_server','unknown')
-      ORDER BY stamp DESC,id`).all()
-    const archivedAttached = columns.has('attached_thread_parent_id') ? db.prepare(`SELECT id, cwd, git_branch, project_id AS projectId, ${created} AS createdMs,
-      ${section} ${pinned} ${attached} AS attachedToThreadId, name, substr(title,1,240) AS preview, coalesce(recency_at_ms,updated_at*1000) AS stamp
-      FROM threads WHERE archived=1 AND attached_thread_parent_id IS NOT NULL
-      AND source IN ('cli','vscode','exec','appServer','app_server','unknown') ORDER BY stamp DESC,id`).all() : []
+      FROM threads WHERE ${archived ? 'archived=1 AND attached_thread_parent_id IS NOT NULL' : 'archived=0'}
+      AND source IN ('cli','vscode','exec','appServer','app_server','unknown') ORDER BY stamp DESC,id`).all()
+    const threads = scope === 'archived' ? [] : select(false)
+    const archivedAttached = scope !== 'active' && columns.has('attached_thread_parent_id') ? select(true) : []
     return { projects, threads, archivedAttached, sections }
   } finally {
     db.close()
@@ -38,13 +36,15 @@ function snapshot(home) {
 }
 
 // Resolve only Codex-managed worktrees, never guess from the repository name.
-async function mainRoot(home, cwd) {
-  const prefix = directoryKey(path.join(home, 'worktrees')) + '/'
+function worktreePointer(home, prefix, cwd) {
   const key = directoryKey(cwd)
   if (!key.startsWith(prefix)) return
   const [slot, repo] = key.slice(prefix.length).split('/')
   if (!slot || !repo || [slot, repo].some(s => s === '.' || s === '..' || s.includes(':'))) return
-  const pointer = path.join(home, 'worktrees', slot, repo, '.git')
+  return path.join(home, 'worktrees', slot, repo, '.git')
+}
+
+async function mainRoot(pointer) {
   try {
     const info = await stat(pointer)
     if (!info.isFile() || info.size > 4096) return
@@ -53,18 +53,33 @@ async function mainRoot(home, cwd) {
   } catch { /* removed worktree */ }
 }
 
-async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex')), eventsDir) {
-  const { projects, threads, archivedAttached, sections } = snapshot(home)
-  if (!threads.length && !projects.length) throw Error('Codex index unavailable')
+async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex')), eventsDir, scope = 'all') {
+  const { projects, threads, archivedAttached, sections } = snapshot(home, scope)
+  if (scope !== 'archived' && !threads.length && !projects.length) throw Error('Codex index unavailable')
   const events = await recentEvents(eventsDir)
+  const prefix = directoryKey(path.join(home, 'worktrees')) + '/'
+  const pointers = new Map()
   const roots = new Map()
-  for (const t of [...threads, ...archivedAttached]) {
+  const groups = [threads, archivedAttached]
+  for (const rows of groups) for (const t of rows) {
     t.updatedAt = t.stamp / 1000
     t.hook = events.get(t.id)
     if (t.git_branch) t.gitInfo = { branch: t.git_branch }
-    if (!roots.has(t.cwd)) roots.set(t.cwd, mainRoot(home, t.cwd))
+    if (pointers.has(t.cwd)) continue
+    const pointer = worktreePointer(home, prefix, t.cwd)
+    pointers.set(t.cwd, pointer)
+    if (pointer) roots.set(pointer, undefined)
   }
-  await Promise.all([...threads, ...archivedAttached].map(async t => { t.mainRoot = await roots.get(t.cwd) }))
+  // A large catalog may have thousands of threads sharing a handful of worktrees.
+  // Bound filesystem concurrency and avoid allocating a promise for each thread.
+  const pending = roots.keys()
+  async function resolveRoots() {
+    for (const pointer of pending) roots.set(pointer, await mainRoot(pointer))
+  }
+  if (roots.size) {
+    await Promise.all(Array.from({ length: Math.min(8, roots.size) }, resolveRoots))
+    for (const rows of groups) for (const t of rows) t.mainRoot = roots.get(pointers.get(t.cwd))
+  }
   return { projects, threads, archivedAttached, sections, indexed: true, cursor: { active: false, archived: null } }
 }
 

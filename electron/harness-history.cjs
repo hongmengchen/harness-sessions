@@ -212,7 +212,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
   archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
   readTurns = readCodexTurns, codexState = readCodexState, claudeAgents = listClaudeAgents,
   desktopProjects = readDesktopProjects, claudeRelations = claudeDesktopRelations, claudeHome, git, antigravity = createAntigravity(),
-  codexIndex = listCodex === listCodexHistory ? () => readIndex(undefined,codexDir) : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
+  codexIndex = listCodex === listCodexHistory ? scope => readIndex(undefined,codexDir,scope) : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
   const catalogs = new Map()
   const worktrees = new Map()
   let nativeProjects = []
@@ -258,7 +258,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
           catalogs.set(id,{cli,sessions:new Map(),complete:true})
           return {id,name,status:'ready',version:cli.version,...page,cursor:null}
         }
-        const local=await codexIndex?.().catch(()=>null)
+        const local=await codexIndex?.('active').catch(()=>null)
         if(!local && !cli.version)return {id,name,status:'unavailable',message:cli.error,sessions:[]}
         const codex=local || await listCodex(cli.file)
         const saved = [...(catalogs.get(id)?.sessions || [])].filter(([, session]) => session.archived)
@@ -294,7 +294,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
       try {
         if (!catalog.cli.file) throw Error()
         const threads = await archivedCodex(catalog.cli.file)
-        const local = catalog.indexed ? await codexIndex().catch(() => null) : null
+        const local = catalog.indexed ? await codexIndex('archived').catch(() => null) : null
         const combined = new Map([...threads, ...(local?.archivedAttached || [])].map(t => [t.id,t]))
         const sessions = remember('codex', [...combined.values()].map(t => codexSession({ ...t, archived: true })))
         return { ...p, sessions, cursor: null }
@@ -308,7 +308,7 @@ function createHarnessHistory({ detect = findHarness, listCodex = listCodexHisto
     const catalog = catalogs.get('codex')
     if (!catalog) return null
     if (polling) return polling
-    const load = catalog.indexed ? codexIndex() : recentCodex(catalog.cli.file)
+    const load = catalog.indexed ? codexIndex('active') : recentCodex(catalog.cli.file)
     polling = Promise.all([load, desktopProjects()]).then(([page, desktop]) => {
       if (catalog !== catalogs.get('codex')) return null
       if (page.projects) nativeProjects = page.projects

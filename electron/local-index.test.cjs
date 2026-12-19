@@ -7,7 +7,7 @@ const { pathToFileURL } = require('node:url')
 const { randomUUID } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const { readIndex } = require('./codex-index.cjs')
-const { createAntigravity } = require('./antigravity.cjs')
+const { createAntigravity, readPage } = require('./antigravity.cjs')
 const { createHarnessHistory: createHistory } = require('./harness-history.cjs')
 const createHarnessHistory = options => createHistory({
   codexIndex: null, loadClaude: async () => ({ listSessions: async () => [] }), ...options
@@ -37,7 +37,13 @@ test('Codex project list includes older threads and correct worktrees without sc
   const insert = db.prepare("INSERT INTO threads VALUES (?,?,NULL,NULL,?,'preview',?,99,?,'vscode',?)")
   for (let i=0;i<33;i++) insert.run('t'+i,cwd,'Title '+i,i,Number(i===31),i>=31?'t30':null)
   db.close()
-  const h = createHarnessHistory({ detect:async id=>id==='codex'?{version:'test',file:'fixture'}:unavailable(), codexIndex: () => readIndex(dir), desktopProjects:async()=>({}),
+  const scans = []
+  const codexIndex = async scope => {
+    const result = await readIndex(dir, dir, scope)
+    scans.push([scope, result.threads.length, result.archivedAttached.length])
+    return result
+  }
+  const h = createHarnessHistory({ detect:async id=>id==='codex'?{version:'test',file:'fixture'}:unavailable(), codexIndex, desktopProjects:async()=>({}),
     archivedCodex:async()=>[], antigravity:createAntigravity(dir), listCodex:async()=>assert.fail('unexpected server') })
   const page = (await h.list()).providers[0]
   assert.equal(page.sessions.length,32)
@@ -49,6 +55,10 @@ test('Codex project list includes older threads and correct worktrees without sc
   const archived=await h.archived([page])
   assert.equal(archived[0].sessions[0].id,'t31')
   assert.equal(archived[0].sessions[0].parentId,'t30')
+  assert.equal(archived[0].sessions[0].projectId,'codex:one')
+  assert.deepEqual(scans, [['active',32,0],['active',32,0],['archived',0,1]])
+  fs.unlinkSync(path.join(cwd,'.git'))
+  assert.equal((await h.recent()).sessions[0].projectId,null)
 })
 
 test('missing Codex schema uses App Server without creating a DB', async t => {
@@ -92,6 +102,51 @@ test('Antigravity reads UTF-8 CRLF pages, tools, broken tail and summary-only en
   assert.equal((await h.read('antigravity',id)).messages[1].blocks[0].label,'example')
   await assert.rejects(h.read('antigravity',other),/摘要/)
   await assert.rejects(h.read('antigravity','../outside'),/找不到/)
+})
+
+test('Antigravity refresh reuses only unchanged log titles and forgets removed records', async t => {
+  const dir=temp(t), id=randomUUID()
+  const logs=path.join(dir,'antigravity-cli','brain',id,'.system_generated','logs')
+  fs.mkdirSync(logs,{recursive:true})
+  const file=path.join(logs,'transcript.jsonl')
+  const full=path.join(logs,'transcript_full.jsonl')
+  const prompt=content=>JSON.stringify({type:'USER_INPUT',content})
+  fs.writeFileSync(file,prompt('first'))
+  const api=createAntigravity(dir)
+  const opened=t.mock.method(fs,'open')
+  const reads=()=>opened.mock.calls.filter(c=>c.arguments[0]===file).length
+  assert.equal((await api.list()).sessions[0].title,'first')
+  assert.equal(reads(),1)
+  assert.equal((await api.list()).sessions[0].title,'first')
+  assert.equal(reads(),1)
+  fs.writeFileSync(file,prompt('changed'))
+  assert.equal((await api.list()).sessions[0].title,'changed')
+  assert.equal(reads(),2)
+  fs.writeFileSync(full,prompt('preferred'))
+  assert.equal((await api.list()).sessions[0].title,'preferred')
+  fs.unlinkSync(full)
+  fs.unlinkSync(file)
+  assert.deepEqual((await api.list()).sessions,[])
+  await assert.rejects(api.read(id),/摘要/)
+})
+
+test('long forward records preserve exact byte cursors across UTF-8, CRLF and incomplete lines', async t => {
+  const file=path.join(temp(t),'large.jsonl')
+  const row=content=>JSON.stringify({type:'USER_INPUT',content})
+  // Split a UTF-8 codepoint at the 64 KiB stream boundary.
+  const prefix='null\r\n{broken\n'
+  const text='x'.repeat(65535-prefix.length-row('').indexOf('""')-1)+'中文'+'y'.repeat(200000)
+  const first=prefix+row(text)+'\r\n'
+  fs.writeFileSync(file,first+row('末尾'))
+  const page=await readPage(file,0,true,1)
+  assert.equal(page.messages[0].blocks[0].text,text)
+  assert.equal(page.cursor,Buffer.byteLength(first))
+  const last=await readPage(file,page.cursor,true,1)
+  assert.equal(last.messages[0].blocks[0].text,'末尾')
+  assert.equal(last.cursor,null)
+  fs.writeFileSync(file,Buffer.alloc(16*1024*1024+1,120))
+  fs.appendFileSync(file,'\n')
+  await assert.rejects(readPage(file),/单条记录过大/)
 })
 
 test('optional hook ignores subagents and late stops, never persists conversation text', async t => {
