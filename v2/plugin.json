@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "2.0.0-beta.2",
+  "version": "2.0.0-beta.3",
   "protocol": 2,
   "engines": {
     "harnessDesk": "^2.0.0"
@@ -11,21 +11,9 @@
   ],
   "entries": {
     "gui": "ui/index.html",
-    "service": {
-      "runtime": "node",
-      "file": "v2/service.cjs"
-    },
-    "cli": {
-      "runtime": "node",
-      "file": "cli.cjs"
-    },
-    "tui": {
-      "runtime": "node",
-      "file": "cli.cjs",
-      "args": [
-        "tui"
-      ]
-    }
+    "service": { "runtime": "native", "file": "harness-sessions.exe" },
+    "cli": { "runtime": "native", "file": "harness-sessions.exe" },
+    "tui": { "runtime": "native", "file": "harness-sessions.exe" }
   },
   "methods": [
     "mode",
