@@ -3,7 +3,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { BookmarkPlus, ListPlus, Activity, ChevronUp, ChevronRight, FileCode2 } from 'lucide-react'
 
-import { api } from './api.js'
+import { api, ipcMessage } from './api.js'
 const markdownPlugins = [remarkGfm]
 
 function MessageLink({ href, children }) {
@@ -129,7 +129,7 @@ export default memo(function Transcript({ provider, id, finalOnly, excerpt, sour
       setMessages(previous => request.cursor === null ? page.messages : [...page.messages, ...previous])
       setNext(page.cursor === request.cursor ? null : page.cursor)
     }).catch(failure => {
-      if (active) setError(failure.message.replace(/^Error invoking remote method '[^']+': Error: /, ''))
+      if (active) setError(ipcMessage(failure))
     }).finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [provider, id, request, finalOnly])
@@ -177,7 +177,7 @@ export default memo(function Transcript({ provider, id, finalOnly, excerpt, sour
       setMessages(found.messages);setNext(found.cursor)
       go({index:found.index});report('')
     }
-    seek().catch(e=>{if(!cancelled)report(e.message)}).finally(()=>{if(!cancelled)clearSource()})
+    seek().catch(e=>{if(!cancelled)report(ipcMessage(e))}).finally(()=>{if(!cancelled)clearSource()})
     return ()=>{cancelled=true}
   },[source,busy,error,finalOnly])
   useLayoutEffect(()=>{

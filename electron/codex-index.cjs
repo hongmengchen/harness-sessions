@@ -53,10 +53,10 @@ async function mainRoot(home, cwd) {
   } catch { /* removed worktree */ }
 }
 
-async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'))) {
+async function readIndex(home = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex')), eventsDir) {
   const { projects, threads, archivedAttached, sections } = snapshot(home)
   if (!threads.length && !projects.length) throw Error('Codex index unavailable')
-  const events = await recentEvents()
+  const events = await recentEvents(eventsDir)
   const roots = new Map()
   for (const t of [...threads, ...archivedAttached]) {
     t.updatedAt = t.stamp / 1000

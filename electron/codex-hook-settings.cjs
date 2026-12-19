@@ -42,7 +42,7 @@ function command(node, script, claude=false) {
   return prefix + quote(node) + ' ' + quote(script) + ' --hmck-session-status'
 }
 
-async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness, agent='codex') {
+async function manageHooks(native, dir, action, home = process.env.CODEX_HOME || path.join(homedir(), '.codex'), detect = findHarness, agent='codex', generation=1) {
   const claude=agent==='claude'
   const title=claude?'Claude Code':'Codex'
   const label=claude?'Harness Sessions · Claude Code 状态':'Harness Sessions · Codex 状态'
@@ -52,6 +52,9 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   const events=claude?Object.keys(matchers):codexEvents
   const filename=claude?'settings.json':'hooks.json'
   if(claude && action==='ensure')throw Error('Claude Code 需手动配置。')
+  // Even an older client requesting automatic registration cannot change a
+  // shared agent configuration on behalf of the new profile.
+  if(generation===2 && action==='ensure')action='status'
   const auto = action === 'ensure'
   if (!['ensure','status','install','remove'].includes(action) || !path.isAbsolute(home)) throw Error('无效的 Hook 请求或配置目录。')
   const file = path.join(home, filename)
@@ -66,10 +69,24 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   if (!object(config) || ('hooks' in config && !object(config.hooks))) throw Error(filename+' 格式异常，未修改。')
   const hooks = config.hooks ||= {}
   const installed = []
+  const prefix = agent + (generation===2 ? '-v2-hook-' : '-hook-')
+  const target = path.join(dir,'hooks',prefix)
+  const normalize = s => process.platform==='win32' ? s.replaceAll('\\','/').toLowerCase() : s
+  const foreign = h => {
+    if (!own(h)) return false
+    if (generation!==2) return h.command.includes(agent+'-v2-hook-')
+    const cmd = normalize(h.command.replaceAll("''","'").replaceAll("'\\''","'"))
+    return !['"',"'"].some(quote=>cmd.includes(quote+normalize(target)))
+  }
   for (const name of events) {
     if (!(name in hooks)) continue
     if (!Array.isArray(hooks[name]) || hooks[name].some(group => !Array.isArray(group?.hooks))) {
       throw Error('无法合并 ' + name + '，请检查 hooks.json。')
+    }
+    if (hooks[name].some(group=>group.hooks.some(foreign))) {
+      const note='另一个版本或配置目录已注册状态 Hook，请在原版本中管理。'
+      if (action==='status'||auto) return {present:true,foreign:true,note}
+      throw Error(note)
     }
     hooks[name] = hooks[name].filter(group => {
       if (!group.hooks.some(own)) return true
@@ -85,7 +102,7 @@ async function manageHooks(native, dir, action, home = process.env.CODEX_HOME ||
   const install = auto || action === 'install'
   const source = await fs.readFile(path.join(__dirname,agent+'-hook.cjs'), 'utf8')
   const digest = createHash('sha256').update(source).digest('hex').slice(0,16)
-  const script = path.join(dir,'hooks',agent+'-hook-' + digest + '.cjs')
+  const script = target + digest + '.cjs'
   const cmd = install ? command((await detect('node')).file, script, claude) : ''
   if (install) {
     for (const name of events) {

@@ -9,7 +9,7 @@ async function git(folder, args) {
   return stdout.trim()
 }
 
-exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }) => {
+exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory, generation=1 }) => {
     const fs = require('node:fs/promises')
     let settings = {}
     const notes = require('./notebook.cjs').notebook(dir,emit,()=>settings.noteAutoSort!==false)
@@ -17,7 +17,7 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
     handle('session.announced',(_,provider,id,revision)=>notes('announced',{provider,id},{revision}))
     handle('session.reminder', (_,provider,id)=>notes('reminder',{provider,id}))
     handle('antigravity-hooks', async (native,action)=>{
-      const result=await require('./antigravity-hook.cjs').manage(native,dir,action)
+      const result=await require('./antigravity-hook.cjs').manage(native,dir,action,undefined,undefined,generation)
       if(result.changed)emit('antigravity-hooks',result)
       return result
     })
@@ -33,7 +33,7 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
       emit(event, value)
     }
     handle('mode', async (_, value, migrate) => {
-      if (typeof value === 'boolean' && (!migrate || settings.finalOnly === undefined)) await change('finalOnly',value,'mode')
+      if (typeof value === 'boolean' && (!migrate || (generation===1 && settings.finalOnly === undefined))) await change('finalOnly',value,'mode')
       return settings.finalOnly ?? true
     })
     handle('list-view', async (_, value) => {
@@ -61,15 +61,15 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
 
     handle('codex-hooks', async (native, action) => {
       const hooks = require('./codex-hook-settings.cjs')
-      const result = await hooks.manageHooks(native, dir, action)
-      if (action==='status' && result.present) result.note = await hooks.status()
+      const result = await hooks.manageHooks(native, dir, action, undefined, undefined, 'codex', generation)
+      if (action==='status' && result.present && !result.foreign) result.note = await hooks.status()
       if (result.changed) emit('codex-hooks', result)
       return result
     })
 
     handle('claude-hooks',async (native,action)=>{
       const home=process.env.CLAUDE_CONFIG_DIR || path.join(require('node:os').homedir(),'.claude')
-      const result=await require('./codex-hook-settings.cjs').manageHooks(native,dir,action,home,undefined,'claude')
+      const result=await require('./codex-hook-settings.cjs').manageHooks(native,dir,action,home,undefined,'claude',generation)
       if(result.changed)emit('claude-hooks',result)
       return result
     })
@@ -85,7 +85,7 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
     function publishPreview() {
       emit('session-tray', [...previews.values()].flat().sort((a,b) => b.updatedAt - a.updatedAt).slice(0,5))
     }
-    const harnessHistory = createHistory({ git })
+    const harnessHistory = createHistory({ git, ...(generation===2 && {eventsDir:dir}) })
   async function locate(agent,id){
     const {providers}=await harnessHistory.list()
     let page=providers.find(p=>p.id===agent)
@@ -190,6 +190,7 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
        typeof base64!=='string'||!base64||base64.length>Math.ceil(32*1024*1024/3)*4)throw Error('图片无效或过大，无法复制。')
     // Resolve and verify this note's attachment before requesting a clipboard write.
     await notes('asset',session,{src})
+    if(generation===2 && base64.length>=16*1024*1024)throw Error('图片过大，无法复制。')
     return native('copy-image',base64)
   })
   handle('open-project', (_, folder, target) => require('./open-project.cjs').openProject(folder, target))

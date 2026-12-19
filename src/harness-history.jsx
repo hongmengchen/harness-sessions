@@ -6,8 +6,8 @@ import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClos
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
-import {workspaceKey,shortWorkspace,projectGroups,sideTree,selectedRoot,relativeTime,mergeSessions} from './session-tree'
-import { api } from './api.js'
+import {workspaceKey,shortWorkspace,projectGroups,sideTree,relativeTime,mergeSessions} from './session-tree'
+import { api, ipcMessage } from './api.js'
 import { SessionOverview } from './session-overview.jsx'
 import codex from '../assets/agents/codex.png'
 import claude from '../assets/agents/claude.png'
@@ -21,10 +21,6 @@ const Transcript = lazy(() => import('./session-transcript.jsx'))
 const liveLabels = { working: '处理中', waiting: '等待操作', idle: '空闲', done: '本轮已完成', failed: '报错', stopped: '已停止', unknown: '实时状态未知' }
 const turnLabels = { completed: '最近一轮已完成', failed: '最近一轮有错误', stopped: '最近一轮已停止', interrupted: '历史记录未确认结束', inProgress: '最近一轮有进行中记录' }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
-
-function ipcMessage(error) {
-  return error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
-}
 
 function notePinValue(value) {
   return {enabled:value?.enabled===true,pendingOnly:value?.pendingOnly===true,onePerNote:value?.onePerNote===true}
@@ -57,6 +53,7 @@ function AgentHooks({agent}) {
   const method=agent+'-hooks'
   const hint=agent==='antigravity'?'请在 Antigravity /hooks 中核对，需支持主会话 Stop 事件。':claude?'请在 Claude Code 的 /hooks 核对，重新打开会话后生效。':'请在 Codex 的「钩子」或 /hooks 中审核。'
   const [present,setPresent] = useState(null)
+  const [foreign,setForeign] = useState(false)
   const [pending,setPending] = useState(false)
   const [note,setNote] = useState('')
   useEffect(() => {
@@ -66,12 +63,13 @@ function AgentHooks({agent}) {
       loading=true
       try {
         const r=await window.desk.invoke(method,'status')
-        if(!closed){setPresent(!!r?.present);setNote(r?.note || (r?.present?hint:'仅记录状态，不保存正文或自动审批。'))}
+        if(!closed){setPresent(!!r?.present);setForeign(!!r?.foreign);setNote(r?.note || (r?.present?hint:'仅记录状态，不保存正文或自动审批。'))}
       } catch {if(!closed)setNote('无法读取 Hook 配置，请检查文件或更新会话插件。')}
       finally {loading=false}
     }
     refresh()
     const off=window.desk.on(method, r=>{
+      setForeign(!!r.foreign)
       setPresent(r.present)
       setNote(r.present ? hint : '已移除配置，请重新打开会话。')
     })
@@ -87,8 +85,8 @@ function AgentHooks({agent}) {
     finally { setPending(false) }
   }
   return <div className="codex-hooks">
-    <button disabled={pending || present === null} onClick={toggle} title="只记录状态，不保存正文或自动审批">
-      {pending ? '正在核对…' : present ? '移除状态 Hook' : '安装状态 Hook'}
+    <button disabled={foreign || pending || present === null} onClick={toggle} title="只记录状态，不保存正文或自动审批">
+      {foreign ? '由其他版本管理' : pending ? '正在核对…' : present ? '移除状态 Hook' : '安装状态 Hook'}
     </button>
     {note && <span role="status">{note}</span>}
   </div>
@@ -263,16 +261,16 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
         <span className="session-live" data-status={observed?.live}><i className="dot"/>
           {session.orphan?'仅笔记':liveLabels[observed?.live] || (inspectionFailed?'状态暂不可用':'读取中…')}</span>
         <div className="reader-actions">
-          {window.desk.route&&!session.archived&&session.canResume!==false&&<button className="resume" title="终端继续" onClick={()=>window.desk.route('resume',{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(e.message))}><SquareTerminal size={15}/><span>终端继续</span></button>}
+          {window.desk.route&&!session.archived&&session.canResume!==false&&<button className="resume" title="终端继续" onClick={()=>window.desk.route('resume',{agent:session.provider,id:session.id,project:session.workspace}).catch(e=>setLinkError(ipcMessage(e)))}><SquareTerminal size={15}/><span>终端继续</span></button>}
           <details ref={buttons} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape')buttons.current.open=false}}>
             <summary title="更多操作" aria-label="更多操作"><Ellipsis size={18}/></summary>
             <div className="session-reader-controls" onClick={()=>buttons.current.open=false}>
               {(worktree?.root||session.workspace) && <>
-                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'files').catch(e=>setLinkError(e.message))}>在文件管理器中打开</button>
-                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'terminal').catch(e=>setLinkError(e.message))}>在终端中打开</button>
-                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'vscode').catch(e=>setLinkError(e.message))}>在 VS Code 中打开</button>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'files').catch(e=>setLinkError(ipcMessage(e)))}>在文件管理器中打开</button>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'terminal').catch(e=>setLinkError(ipcMessage(e)))}>在终端中打开</button>
+                <button onClick={()=>window.desk.invoke('open-project',worktree?.root||session.workspace,'vscode').catch(e=>setLinkError(ipcMessage(e)))}>在 VS Code 中打开</button>
               </>}
-              {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(e.message))}>关联清理</button>}
+              {!session.orphan && window.desk.linked && session.workspace && <button onClick={()=>window.desk.linked('review',{agent:session.provider,id:session.id}).catch(e=>setLinkError(ipcMessage(e)))}>关联清理</button>}
               {session.orphan ? <span>仅保留笔记</span> : session.provider === 'antigravity' ?
           <button className="session-updated" aria-expanded={guide} onClick={() => setGuide(!guide)}>如何删除</button> : <>
           <button className="session-updated" disabled={changing} onClick={() => change(session.archived ? 'unarchive' : 'archive')}>
@@ -299,7 +297,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
         </div>
         {changed && <button className="session-updated" title={updating ? '历史记录有更新' : undefined} onClick={() => { setChanged(false); setTranscriptVersion(value => value + 1) }}><RefreshCw size={13}/>查看新增记录</button>}
 
-        {window.desk.route&&session.workspace&&<button className="branch-link" title="在分支工具中打开" onClick={()=>window.desk.route('git',{project:worktree?.root||session.workspace}).catch(e=>setLinkError(e.message))}><GitBranch size={15}/>{!ref&&'Git'}</button>}
+        {window.desk.route&&session.workspace&&<button className="branch-link" title="在分支工具中打开" onClick={()=>window.desk.route('git',{project:worktree?.root||session.workspace}).catch(e=>setLinkError(ipcMessage(e)))}><GitBranch size={15}/>{!ref&&'Git'}</button>}
         {ref&&<CopyRef value={ref} label={shortRef}/>}
       </div>
       {linkError&&<small role="alert">{linkError}</small>}
@@ -319,8 +317,8 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   </div>
 }
 
-function SessionTree({ session, childrenById, selected, selectSession, project, ancestors = [] }) {
-  const children = (childrenById.get(session.key) || []).filter(child => !ancestors.includes(child.key))
+function SessionTree({ session, childrenById, selected, selectSession, project }) {
+  const children = childrenById.get(session.key) || []
   const [open, setOpen] = useState(true)
   useEffect(()=>{if(children.some(child=>child.key===selected?.key))setOpen(true)},[selected?.key])
   return <div className="session-tree">
@@ -330,14 +328,14 @@ function SessionTree({ session, childrenById, selected, selectSession, project, 
       <SessionRow session={session} selected={selected} selectSession={selectSession} project={project}/>
     </div>
     {open && children.length > 0 && <div className="session-children" aria-label="关联会话">{children.map(child =>
-      <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession} ancestors={[...ancestors,session.key]}/>)}</div>}
+      <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession}/>)}</div>}
   </div>
 }
 
 function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
   const [limit, setLimit] = useState(5)
-  const tree = sideTree(group.sessions)
-  const selectedKey = selectedRoot(selected, group.sessions)
+  const tree = useMemo(()=>expanded ? sideTree(group.sessions) : null,[expanded,group.sessions])
+  const selectedKey = tree?.rootKeys.get(selected?.key)
   const visible = Math.max(limit, selectedKey ? tree.roots.findIndex(s => s.key === selectedKey) + 1 : 0)
   return <div className="session-group">
     <button className="session-project" aria-expanded={expanded} onClick={toggle} title={group.roots.join('\n') || group.name}>
@@ -538,7 +536,7 @@ export function HarnessHistory() {
       if(!session || session.id!==id)throw Error('找不到对应的本地会话')
       setCatalog(prev=>({...prev,providers:prev.providers.map(p=>p.id===agent?{...p,sessions:mergeSessions(p.sessions,[session])}:p)}))
       setSelectedKey(agent+':'+id)
-    }).catch(e=>{if(request===navigation.current)setError(e.message)})
+    }).catch(e=>{if(request===navigation.current)setError(ipcMessage(e))})
     }
     const offProject=window.desk?.on('project',onProject)
     const offExternal=window.desk?.on('external-session',onProject)
@@ -547,7 +545,7 @@ export function HarnessHistory() {
   const [selectedKey, setSelectedKey] = useState('')
   const [finalOnly, setFinalOnly] = useState(true)
   useEffect(() => {
-    window.desk.invoke('mode').then(setFinalOnly).catch(e => setError(e.message))
+    window.desk.invoke('mode').then(setFinalOnly).catch(e => setError(ipcMessage(e)))
     return window.desk.on('mode', setFinalOnly)
   }, [])
   const moreRequest = useRef(0)
@@ -692,29 +690,43 @@ export function HarnessHistory() {
     }
     return {sessions:found,cursors:next,errors}
   }
-  const parents = new Map(sessions.map(s => [s.key,s]))
-  const groupedSessions = sessions.map(session => {
-    const parent = session.parentId && parents.get(session.provider+':'+session.parentId)
-    return parent ? {...session,projectId:parent.projectId,groupId:parent.groupId,pin:parent.pin} : session
-  })
-  const groups = projectGroups(projects, groupedSessions, view==='projects').flatMap(group => {
-    if (!group.sessions.length && (archived || !provider || scoped || view!=='projects')) return []
-    if (!query) return [group]
-    if ([group.name, ...group.roots].some(text => text.toLocaleLowerCase().includes(query))) return [group]
-    const matches = group.sessions.filter(session => [session.title, session.workspace, ...(session.roots || [])].some(text => text.toLocaleLowerCase().includes(query)))
-    const ids = new Set(matches.map(session=>session.key))
-    for (const session of matches) if (session.parentId) ids.add(session.provider+':'+session.parentId)
-    return matches.length ? [{ ...group, sessions: group.sessions.filter(session=>ids.has(session.key)) }] : []
-  })
-  const shown = groups.flatMap(group => group.sessions)
-  const pinned = pinnedNoteSessions(shown,notes.allRows,notePin)
-  const pinnedKeys = new Set(pinned.map(session=>session.key))
-  const listGroups = groups.map(group=>({...group,sessions:group.sessions.filter(session=>!pinnedKeys.has(session.key))}))
-    .filter((group,index)=>group.sessions.length || !groups[index].sessions.length)
-  const namedGroups = listGroups.filter(group => group.named)
-  const directoryGroups = listGroups.filter(group => !group.named)
-  const listShown = listGroups.flatMap(group=>group.sessions)
-  const selected = sessions.find(session => session.key === selectedKey) || (fallback?.key===selectedKey?fallback:null)
+  const {groups,shown,recent} = useMemo(()=>{
+    const parents = new Map(sessions.map(s => [s.key,s]))
+    const groupedSessions = sessions.map(session => {
+      const parent = session.parentId && parents.get(session.provider+':'+session.parentId)
+      return parent ? {...session,projectId:parent.projectId,groupId:parent.groupId,pin:parent.pin} : session
+    })
+    const groups = projectGroups(projects, groupedSessions, view==='projects').flatMap(group => {
+      if (!group.sessions.length && (archived || !provider || scoped || view!=='projects')) return []
+      if (!query) return [group]
+      if ([group.name, ...group.roots].some(text => text.toLocaleLowerCase().includes(query))) return [group]
+      const matches = group.sessions.filter(session => [session.title, session.workspace, ...(session.roots || [])].some(text => text.toLocaleLowerCase().includes(query)))
+      const ids = new Set(matches.map(session=>session.key))
+      for (const session of matches) if (session.parentId) ids.add(session.provider+':'+session.parentId)
+      return matches.length ? [{ ...group, sessions: group.sessions.filter(session=>ids.has(session.key)) }] : []
+    })
+    const shown = groups.flatMap(group => group.sessions)
+    const recent = shown.filter(session=>!session.archived).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,3)
+    return {groups,shown,recent}
+  },[sessions,projects,view,archived,provider,scoped,query])
+  const {pinned,listGroups,namedGroups,directoryGroups,timelineTree,timeline,groupNames} = useMemo(()=>{
+    const pinned = pinnedNoteSessions(shown,notes.allRows,notePin)
+    const pinnedKeys = new Set(pinned.map(session=>session.key))
+    const listGroups = groups.map(group=>({...group,sessions:group.sessions.filter(session=>!pinnedKeys.has(session.key))}))
+      .filter((group,index)=>group.sessions.length || !groups[index].sessions.length)
+    const namedGroups = listGroups.filter(group => group.named)
+    const directoryGroups = listGroups.filter(group => !group.named)
+    const common = {pinned,listGroups,namedGroups,directoryGroups}
+    if(view!=='recent')return {...common,timelineTree:null,timeline:[]}
+    const timelineTree = sideTree(listGroups.flatMap(group=>group.sessions))
+    const groupNames = new Map(groups.flatMap(group=>group.sessions.map(session=>[session.key,group.name])))
+    const timeline = timelineTree.roots.map(session=>({session,project:groupNames.get(session.key),
+      stamp:(timelineTree.children.get(session.key)||[]).reduce((latest,child)=>Math.max(latest,child.updatedAt||0),session.updatedAt||0)}))
+      .sort((a,b)=>b.stamp-a.stamp)
+    return {...common,timelineTree,timeline,groupNames}
+  },[groups,shown,view,notes.allRows,notePin])
+  const selected = useMemo(()=>sessions.find(session => session.key === selectedKey) ||
+    (fallback?.key===selectedKey?fallback:null),[sessions,selectedKey,fallback])
   useEffect(()=>{
     const publish=()=>window.desk.invoke('pet-selection',!document.hidden&&!overview&&!todo&&selected
       ?{provider:selected.provider,id:selected.id}:null).catch(()=>{})
@@ -725,13 +737,9 @@ export function HarnessHistory() {
     return ()=>{off?.();document.removeEventListener('visibilitychange',publish);window.removeEventListener('focus',publish)}
   },[selected?.provider,selected?.id,overview,todo])
   const firstGroup = listGroups.find(group => group.named && group.sessions.length) || listGroups.find(group => group.sessions.length)
-  const timelineTree = sideTree(listShown)
-  const groupNames = new Map(groups.flatMap(group=>group.sessions.map(session=>[session.key,group.name])))
-  const timeline = view === 'recent' ? timelineTree.roots.map(session=>({session,project:groupNames.get(session.key),
-    stamp:(timelineTree.children.get(session.key)||[]).reduce((latest,child)=>Math.max(latest,child.updatedAt||0),session.updatedAt||0)}))
-    .sort((a,b)=>b.stamp-a.stamp) : []
-  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selectedRoot(selected,listShown))+1 : 0)
-  const recent = shown.filter(session=>!session.archived).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,3)
+  const rootKey = timelineTree?.rootKeys.get(selected?.key)
+  const selectedEnd = useMemo(()=>rootKey ? timeline.findIndex(row=>row.session.key===rootKey)+1 : 0,[timeline,rootKey])
+  const end = Math.max(visibleCount, selectedEnd)
   const paged = query ? currentSearch?.results || [] : matchingProviders
   const remaining = paged.filter(entry => entry.status === 'ready' && (entry.cursor != null || entry.retrySearch))
   const searching = !!query && !currentSearch
@@ -799,7 +807,7 @@ export function HarnessHistory() {
 
   function changeMode(value) {
     setFinalOnly(value)
-    window.desk.invoke('mode', value).catch(e => { setFinalOnly(!value); setError(e.message) })
+    window.desk.invoke('mode', value).catch(e => { setFinalOnly(!value); setError(ipcMessage(e)) })
   }
 
   function selectSession(key) {

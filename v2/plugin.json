@@ -1,0 +1,102 @@
+{
+  "id": "harness-sessions",
+  "name": "Harness Sessions",
+  "version": "2.0.0-beta.1",
+  "protocol": 2,
+  "engines": {
+    "harnessDesk": "^2.0.0"
+  },
+  "platforms": [
+    "win32-x64"
+  ],
+  "entries": {
+    "gui": "ui/index.html",
+    "service": {
+      "runtime": "node",
+      "file": "v2/service.cjs"
+    },
+    "cli": {
+      "runtime": "node",
+      "file": "cli.cjs"
+    },
+    "tui": {
+      "runtime": "node",
+      "file": "cli.cjs",
+      "args": [
+        "tui"
+      ]
+    }
+  },
+  "methods": [
+    "mode",
+    "list-view",
+    "note-auto-sort",
+    "note-pin",
+    "session-content-default",
+    "harness-list",
+    "harness-overview",
+    "harness-recent",
+    "harness-more",
+    "harness-read",
+    "harness-inspect",
+    "codex-hooks",
+    "claude-hooks",
+    "harness-change",
+    "harness-copy-ref",
+    "note-copy",
+    "note-copy-image",
+    "harness-open-link",
+    "locate",
+    "session.associations",
+    "session.check",
+    "session.signals",
+    "session.alerts",
+    "session.context",
+    "pet-selection",
+    "notebook",
+    "session.reminder",
+    "antigravity-hooks",
+    "session.announced",
+    "open-project"
+  ],
+  "permissions": [
+    "history",
+    "dialogs",
+    "git",
+    "copy",
+    "external"
+  ],
+  "contributes": {
+    "label": "会话",
+    "split": 360,
+    "serial": [
+      "mode",
+      "list-view",
+      "note-auto-sort",
+      "note-pin",
+      "session-content-default",
+      "harness-change",
+      "codex-hooks",
+      "claude-hooks",
+      "session.check",
+      "notebook",
+      "antigravity-hooks",
+      "session.announced",
+      "session.reminder"
+    ],
+    "events": [
+      "project"
+    ],
+    "commands": [
+      "tui",
+      "help"
+    ],
+    "provides": "session",
+    "links": [
+      "resume",
+      "git"
+    ],
+    "linkedCleanup": 1,
+    "background": true
+  }
+}

@@ -4,7 +4,8 @@ const path=require('node:path')
 const {homedir}=require('node:os')
 const {randomUUID,createHash}=require('node:crypto')
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
-const folder=path.join(process.env.LOCALAPPDATA||process.env.XDG_CACHE_HOME||path.join(homedir(),'.cache'),'hmck','harness-sessions','antigravity-events')
+const folder=path.basename(__filename).startsWith('agy-v2-') ? path.resolve(__dirname,'..','antigravity-events')
+  : path.join(process.env.LOCALAPPDATA||process.env.XDG_CACHE_HOME||path.join(homedir(),'.cache'),'hmck','harness-sessions','antigravity-events')
 
 async function record(event,dir=folder){
   const {conversationId:id,rootConversationId,hookEventName,terminationReason,fullyIdle}=event
@@ -27,19 +28,26 @@ async function contents(file){
     return await fs.readFile(file,'utf8')
   }catch(e){if(e.code!=='ENOENT')throw e;return null}
 }
-async function manage(native,dir,action,home=path.join(homedir(),'.gemini','config'),detect=require('./harness-cli.cjs').findHarness){
+async function manage(native,dir,action,home=path.join(process.env.GEMINI_CLI_HOME||homedir(),'.gemini','config'),detect=require('./harness-cli.cjs').findHarness,generation=1){
   const file=path.join(home,'hooks.json'),name='hmck-harness-sessions'
   const original=await contents(file)
   const config=JSON.parse(original===null?'{}':original.replace(/^\uFEFF/,''))
   if(!config||Array.isArray(config)||typeof config!=='object')throw Error('无法合并 hooks.json')
   const present=Object.hasOwn(config,name)
+  const prefix=path.join(dir,'hooks',generation===2?'agy-v2-':'agy-')
+  const registered=config[name]?.Stop?.[0]?.command
+  if(present && (generation===2 ? !registered?.includes('"'+prefix) : registered?.includes('agy-v2-'))){
+    const note='另一个版本或配置目录已注册状态 Hook，请在原版本中管理。'
+    if(action==='status')return {present:true,foreign:true,note}
+    throw Error(note)
+  }
   if(action==='status')return {present}
   if(!['install','remove'].includes(action))throw Error('无效的 Hook 操作')
   if(present && !config[name]?.Stop?.[0]?.command?.endsWith(' --hmck-agy-status'))throw Error('同名 Hook 已存在，请先核对')
   const install=action==='install'
   if(present===install)return {present}
   const source=await contents(__filename)
-  const script=path.join(dir,'hooks','agy-'+createHash('sha256').update(source).digest('hex').slice(0,16)+'.cjs')
+  const script=prefix+createHash('sha256').update(source).digest('hex').slice(0,16)+'.cjs'
   let command=''
   if(install){
     const node=(await detect('node')).file

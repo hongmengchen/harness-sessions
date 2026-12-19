@@ -1,7 +1,7 @@
 name: Windows
 on:
   push:
-    branches: [main]
+    branches: [main, 'refactor/tauri-v2']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -29,6 +29,7 @@ jobs:
       - run: npm ci
       - run: rustup target add wasm32-unknown-unknown
       - run: npm run build:index
+      - run: node --test "v2/*.test.cjs"
       - run: npm test
       - run: npm run dist
       - run: node scripts/verify-update.cjs

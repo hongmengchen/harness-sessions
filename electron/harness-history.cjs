@@ -204,12 +204,15 @@ function validCodexCursor(cursor) {
   })
 }
 
-function createHarnessHistory({ detect = findHarness, listCodex = listCodexHistory,
-  signal = recentEvent, codexSignals = codexRecentEvents, claudeSignals = claudeRecentEvents,
-  changeCodex = codexAction, archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
+function createHarnessHistory({ detect = findHarness, listCodex = listCodexHistory, eventsDir,
+  codexDir = eventsDir && require('node:path').join(eventsDir,'codex-events'),
+  claudeDir = eventsDir && require('node:path').join(eventsDir,'claude-events'),
+  signal = id => recentEvent(id,codexDir), codexSignals = () => codexRecentEvents(codexDir), claudeSignals = () => claudeRecentEvents(claudeDir),
+  changeCodex = (file,id,action,revision,archived) => codexAction(file,id,action,revision,archived,codexDir),
+  archivedCodex = listCodexArchived, moreCodex = listCodexMore, recentCodex = listCodexRecent, readCodex = readCodexItems,
   readTurns = readCodexTurns, codexState = readCodexState, claudeAgents = listClaudeAgents,
   desktopProjects = readDesktopProjects, claudeRelations = claudeDesktopRelations, claudeHome, git, antigravity = createAntigravity(),
-  codexIndex = listCodex === listCodexHistory ? readIndex : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
+  codexIndex = listCodex === listCodexHistory ? () => readIndex(undefined,codexDir) : null, loadClaude = () => import('@anthropic-ai/claude-agent-sdk') } = {}) {
   const catalogs = new Map()
   const worktrees = new Map()
   let nativeProjects = []

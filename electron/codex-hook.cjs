@@ -3,7 +3,8 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { homedir } = require('node:os')
 const { randomUUID } = require('node:crypto')
-const folder = path.join(process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'),
+const folder = path.basename(__filename).startsWith('codex-v2-hook-') ? path.resolve(__dirname,'..','codex-events')
+  : path.join(process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'),
   'hmck', 'harness-sessions', 'codex-events')
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 const states = new Map([

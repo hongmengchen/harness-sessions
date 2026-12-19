@@ -290,7 +290,7 @@ async function resolveRollout(thread,id,archived,verify=true) {
   }
 }
 
-async function codexAction(file, threadId, action, expected, archived) {
+async function codexAction(file, threadId, action, expected, archived, eventsDir) {
   return withAppServer(file, async call => {
     const { thread } = await call('thread/read', { threadId, includeTurns: false })
     const snapshot = await resolveRollout(thread,threadId,archived,false)
@@ -302,7 +302,7 @@ async function codexAction(file, threadId, action, expected, archived) {
     if (action === 'check') return revision
     if (!(archived ? ['unarchive','delete'] : ['archive']).includes(action)) throw blocked('不支持的操作。')
     const { active, recentEvent } = require('./codex-hook.cjs')
-    if (active((await recentEvent(threadId))?.live)) throw blocked('会话已恢复活动。')
+    if (active((await recentEvent(threadId,eventsDir))?.live)) throw blocked('会话已恢复活动。')
     if (snapshot!==await resolveRollout(thread,threadId,archived,false)) throw changed()
     await call('thread/' + action, { threadId })
   })

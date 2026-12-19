@@ -42,18 +42,25 @@ export function sideTree(sessions:Session[]) {
   const children = new Map<string,Session[]>(), roots:Session[] = []
   // Resolve each ancestry chain once. A cycle makes all its descendants
   // independent roots, matching the fallback used by the previous tree.
-  const cyclic = new Map<string,boolean>()
+  const rootKeys = new Map<string,string>()
+  const cyclic = new Set<string>()
   const parentOf = (row:Session) => row.parentId ? row.provider+':'+row.parentId : undefined
   for (const session of sessions) {
     const path = new Set<string>()
     let cursor:Session|undefined = session
-    while (cursor && !cyclic.has(cursor.key) && !path.has(cursor.key)) {
+    let root = session.key
+    while (cursor && !rootKeys.has(cursor.key) && !path.has(cursor.key)) {
       path.add(cursor.key)
+      root = cursor.key
       const next = parentOf(cursor)
       cursor = next ? rows.get(next) : undefined
     }
-    const cycle = cursor ? cyclic.get(cursor.key) ?? true : false
-    for (const key of path) cyclic.set(key,cycle)
+    const cycle = cursor && (cyclic.has(cursor.key) || path.has(cursor.key))
+    if (cursor) root = rootKeys.get(cursor.key) ?? root
+    for (const key of path) {
+      rootKeys.set(key, cycle ? key : root)
+      if (cycle) cyclic.add(key)
+    }
     const parent = parentOf(session)
     if (cycle || !parent || !rows.has(parent)) roots.push(session)
     else {
@@ -62,23 +69,12 @@ export function sideTree(sessions:Session[]) {
       children.set(parent,list)
     }
   }
-  return { roots, children }
+  return { roots, children, rootKeys }
 }
 
 export function selectedRoot(selected:Session|null, sessions:Session[]) {
   if (!selected) return ''
-  const rows = new Map(sessions.map(session=>[session.key,session]))
-  const seen = new Set()
-  let row = rows.get(selected.key)
-  if (!row) return selected.key
-  while (row.parentId) {
-    if (seen.has(row.key)) return selected.key
-    seen.add(row.key)
-    const parent = rows.get(row.provider+':'+row.parentId)
-    if (!parent) break
-    row = parent
-  }
-  return row.key
+  return sideTree(sessions).rootKeys.get(selected.key) ?? selected.key
 }
 
 export function relativeTime(value:number, now:number) {

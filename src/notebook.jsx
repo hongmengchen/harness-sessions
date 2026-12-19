@@ -1,4 +1,4 @@
-import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {Check, Code2, GripVertical, ImagePlus, Link2, ListPlus, PanelLeftOpen, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
@@ -7,6 +7,7 @@ import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
 import {browserSourceOffset,noteTextPositions} from './note-caret.js'
 import {useNoteImageMenu} from './note-image-menu.jsx'
+import {ipcMessage as reason} from './api.js'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -14,7 +15,6 @@ export const Markers=React.createContext({})
 export const SESSION_DRAG_TYPE='application/x-harness-session'
 const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
 const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
-const reason=e=>e.message.replace(/^Error invoking remote method '[^']+': Error: /,'')
 const pending=new Map()
 const drafts=new Map()
 function noteHue(value){
@@ -63,11 +63,11 @@ export function useNotebooks(query){
     }).catch(e=>report(reason(e))),180)
     return ()=>{live=false;clearTimeout(timer)}
   },[query,version])
-  const markers=Object.fromEntries(rows.flatMap(row=>{
+  const markers=useMemo(()=>Object.fromEntries(rows.flatMap(row=>{
     const sessions=row.sessions||[row]
     const marker={count:row.items.filter(item=>!item.done).length,hue:noteHue(row.noteId||row.provider+':'+row.id),sessions}
     return sessions.map(s=>[s.provider+':'+s.id,marker])
-  }))
+  })),[rows])
   async function toggle(row,pos){
     try{await queue(row.noteId||row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,noteId:row.noteId,pos}))}
     catch(e){report(reason(e))}

@@ -1,3 +1,8 @@
+// Electron rejects with Error objects, Tauri can reject with a plain string.
+export function ipcMessage(error) {
+  return String(error?.message ?? error ?? '操作失败').replace(/^Error invoking remote method '[^']+': Error: /, '')
+}
+
 export const api = {
   list: archived => window.desk.invoke('harness-list', archived ? 'archived' : 'active'),
   overview: () => window.desk.invoke('harness-overview'),

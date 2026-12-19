@@ -267,7 +267,8 @@ exports.notebook = function notebook(dir,emit=()=>{},autoSort=()=>true) {
         const count=note.items.filter(t=>!t.done).length
         return count?{count}:null
       }
-      return note.reviewed||note.meta.announced===note.revision?null:{count:0,revision:note.revision}
+      return note.reviewed||note.meta.announced===note.revision?null:
+        {count:0,revision:note.revision,...(data.includeOwner===true && {noteId:owner})}
     }
     if(!['save','toggle','review','announced'].includes(action))throw Error('笔记操作无效')
     // A single per-user worker serializes notebook writes. Protect direct callers too.

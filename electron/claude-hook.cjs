@@ -3,7 +3,8 @@ const fs=require('node:fs/promises')
 const path=require('node:path')
 const {randomUUID}=require('node:crypto')
 const {homedir}=require('node:os')
-const folder=path.join(process.env.LOCALAPPDATA||process.env.XDG_CACHE_HOME||path.join(homedir(),'.cache'),
+const folder=path.basename(__filename).startsWith('claude-v2-hook-') ? path.resolve(__dirname,'..','claude-events')
+  : path.join(process.env.LOCALAPPDATA||process.env.XDG_CACHE_HOME||path.join(homedir(),'.cache'),
   'hmck','harness-sessions','claude-events')
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 const events={
