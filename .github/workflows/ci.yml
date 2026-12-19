@@ -27,6 +27,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: rustup target add wasm32-unknown-unknown
+      - run: npm run build:index
       - run: npm test
       - run: npm run dist
       - run: node scripts/verify-update.cjs
@@ -40,6 +42,8 @@ jobs:
           $zip=Get-ChildItem -Path . -Recurse -Filter "$($m.id)-plugin.zip" | Select-Object -First 1
           if(!$zip){ throw 'Universal zip missing' }
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath "$env:RUNNER_TEMP/portable"
+          $index=Join-Path $env:RUNNER_TEMP "portable/electron/line-index.wasm"
+          if (!(Test-Path $index) -or (Get-FileHash $index).Hash -ne (Get-FileHash electron/line-index.wasm).Hash) {throw "Packaged line index mismatch"}
           $v=node "$env:RUNNER_TEMP/portable/cli.cjs" --version --json | ConvertFrom-Json
           if ($LASTEXITCODE -or $v.version -ne $m.version -or $v.id -ne $m.id) {throw 'CLI version mismatch'}
           node "$env:RUNNER_TEMP/portable/cli.cjs" --help
