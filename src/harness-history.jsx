@@ -6,6 +6,7 @@ import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClos
 import brand from '../assets/icon.svg'
 import './harness-history.css'
 
+import {workspaceKey,shortWorkspace,projectGroups,sideTree,selectedRoot,relativeTime,mergeSessions} from './session-tree'
 import { api } from './api.js'
 import { SessionOverview } from './session-overview.jsx'
 import codex from '../assets/agents/codex.png'
@@ -20,17 +21,6 @@ const Transcript = lazy(() => import('./session-transcript.jsx'))
 const liveLabels = { working: '处理中', waiting: '等待操作', idle: '空闲', done: '本轮已完成', failed: '报错', stopped: '已停止', unknown: '实时状态未知' }
 const turnLabels = { completed: '最近一轮已完成', failed: '最近一轮有错误', stopped: '最近一轮已停止', interrupted: '历史记录未确认结束', inProgress: '最近一轮有进行中记录' }
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
-
-function workspaceKey(workspace) {
-  if (!workspace) return 'unknown'
-  const windows = /^([a-z]:[\\/]|\\\\)/i.test(workspace)
-  const normalized = windows ? workspace.replace(/^\\\\\?\\UNC\\/i, '\\\\').replace(/^\\\\\?\\/, '').replaceAll('\\', '/').toLowerCase() : workspace
-  return normalized.replace(/\/+$/, '') || '/'
-}
-
-function shortWorkspace(workspace) {
-  return workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace || '未知工作目录'
-}
 
 function ipcMessage(error) {
   return error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
@@ -329,62 +319,6 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   </div>
 }
 
-function projectGroups(projects, sessions, grouped) {
-  const groups = new Map(projects.map(project => [project.id, { ...project, named: true, sessions: [] }]))
-  for (const session of sessions) {
-    const pinned=grouped && session.pin!=null
-    const id=pinned ? 'pinned' : (grouped && session.groupId) || session.projectId || `${session.provider}:directory:${workspaceKey(session.workspace)}`
-    if (pinned && !groups.has(id)) groups.set(id,{id,name:'已置顶',named:true,roots:[],sessions:[]})
-    if (!groups.has(id)) groups.set(id, {
-      id, named: id === 'unassigned', name: id === 'unassigned' ? '未归入项目' : shortWorkspace(session.workspace),
-      roots: id === 'unassigned' || !session.workspace ? [] : [session.workspace], sessions: []
-    })
-    groups.get(id).sessions.push(session)
-  }
-  for(const group of groups.values()){
-    if(!grouped)continue
-    const rank=s=>s.pin ?? (s.groupId ? s.sectionPosition : s.position) ?? Number.MAX_SAFE_INTEGER
-    group.sessions.sort((a,b)=>rank(a)-rank(b) || (b.sortStamp??b.updatedAt)-(a.sortStamp??a.updatedAt))
-  }
-  return [...groups.values()].sort((a,b)=>Number(b.id==='pinned')-Number(a.id==='pinned'))
-}
-
-function sideTree(sessions) {
-  const rows = new Map(sessions.map(s => [s.key,s]))
-  const children = new Map(), roots = []
-  for (const session of sessions) {
-    const parent = session.parentId && session.provider + ':' + session.parentId
-    const visited = new Set([session.key])
-    let cursor = parent, cyclic = false
-    while (cursor && rows.has(cursor)) {
-      if (visited.has(cursor)) { cyclic = true; break }
-      visited.add(cursor)
-      const next = rows.get(cursor)
-      cursor = next.parentId && next.provider+':'+next.parentId
-    }
-    const owner = !cyclic && parent && rows.has(parent) ? parent : null
-    if (!owner) roots.push(session)
-    else { if (!children.has(owner)) children.set(owner, []); children.get(owner).push(session) }
-  }
-  return { roots, children }
-}
-
-function selectedRoot(selected, sessions) {
-  if (!selected) return ''
-  const rows = new Map(sessions.map(session=>[session.key,session]))
-  const seen = new Set()
-  let row = rows.get(selected.key)
-  if (!row) return selected.key
-  while (row.parentId) {
-    if (seen.has(row.key)) return selected.key
-    seen.add(row.key)
-    const parent = rows.get(row.provider+':'+row.parentId)
-    if (!parent) break
-    row = parent
-  }
-  return row.key
-}
-
 function SessionTree({ session, childrenById, selected, selectSession, project, ancestors = [] }) {
   const children = (childrenById.get(session.key) || []).filter(child => !ancestors.includes(child.key))
   const [open, setOpen] = useState(true)
@@ -417,15 +351,6 @@ function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
 }
 
 const TimeContext = React.createContext(0)
-function relativeTime(value, now) {
-  if (!Number.isFinite(value) || value <= 0) return '—'
-  const minutes = Math.floor((now-value)/60000)
-  if (minutes < 1) return '刚刚'
-  if (minutes < 60) return minutes+'m'
-  if (minutes < 1440) return Math.floor(minutes/60)+'h'
-  return Math.floor(minutes/1440)+'d'
-}
-
 function SessionRow({ session, selected, selectSession, project }) {
   const marker=React.useContext(Markers)[session.key]
   const [dragging,setDragging]=useState(false)
@@ -452,10 +377,6 @@ function SessionRow({ session, selected, selectSession, project }) {
       {time ? relativeTime(session.updatedAt,now) : '—'}
     </time>
   </button>
-}
-
-function mergeSessions(first, second) {
-  return [...new Map([...first, ...second].map(session => [session.id, session])).values()]
 }
 
 async function fetchPages(providers, query, firstSearch = false) {
@@ -755,8 +676,8 @@ export function HarnessHistory() {
     }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot) || s.roots?.some(inScope))
       .sort((a, b) => b.updatedAt - a.updatedAt)
   }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects])
-  const candidateSessions=[...new Map([...catalog.providers.flatMap(entry=>mergeSessions(entry.sessions,entry.id==='codex'?latestCodex?.sessions||[]:[])
-    .map(session=>({...session,provider:entry.id,providerName:entry.name,key:entry.id+':'+session.id}))),...sessions].map(session=>[session.key,session])).values()]
+  const candidateSessions=useMemo(()=>[...new Map([...catalog.providers.flatMap(entry=>mergeSessions(entry.sessions,entry.id==='codex'?latestCodex?.sessions||[]:[])
+    .map(session=>({...session,provider:entry.id,providerName:entry.name,key:entry.id+':'+session.id}))),...sessions].map(session=>[session.key,session])).values()],[catalog.providers,latestCodex,sessions])
   async function searchSessions(term,cursors){
     const providers=catalog.providers.filter(p=>p.status==='ready'&&(!cursors||cursors[p.id]!=null))
     const results=await Promise.all(providers.map(async p=>{

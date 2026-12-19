@@ -13,7 +13,8 @@ function snapshot(home) {
     db.exec('PRAGMA query_only=ON; BEGIN')
     const projects = db.prepare('SELECT id, name FROM projects ORDER BY position').all()
     const roots = db.prepare('SELECT project_id, path FROM project_roots ORDER BY position').all()
-    for (const project of projects) project.roots = roots.filter(r => r.project_id === project.id)
+    const byProject = Map.groupBy(roots, root => root.project_id)
+    for (const project of projects) project.roots = byProject.get(project.id) ?? []
     const columns = new Set(db.prepare('PRAGMA table_info(threads)').all().map(row=>row.name))
     const hasSections = columns.has('thread_section_id') && columns.has('section_position') &&
       db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='thread_sections'").get()
