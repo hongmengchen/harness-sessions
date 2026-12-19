@@ -42,7 +42,7 @@ export function useNoteImageMenu(session,scope){
   }
   useEffect(()=>{close()},[scope])
   useEffect(()=>()=>{serial.current++;clearTimeout(timer.current)},[])
-  useLayoutEffect(()=>{
+  useEffect(()=>{
     if(!menu)return
     const outside=e=>{if(!panel.current?.contains(e.target))close()}
     const key=e=>dismissWithEscape(e)

@@ -43,7 +43,7 @@ ipcMain.handle('plugin',(_,method,...args)=>{
 })
 app.whenReady().then(async()=>{
   await require(path.join(root,'electron/backend.cjs')).start({dir:profile,handle:(name,fn)=>handlers[name]=fn,emit})
-  const win=new BrowserWindow({width:1200,height:800,show:false,webPreferences:{offscreen:true,backgroundThrottling:false,
+  const win=new BrowserWindow({width:1100,height:800,show:false,webPreferences:{offscreen:true,backgroundThrottling:false,
     sandbox:true,contextIsolation:true,nodeIntegration:false,preload:path.resolve(__dirname,'../runtime/plugin-preload.cjs'),additionalArguments:['--desk-split=360']}})
   const wc=win.webContents,js=code=>wc.executeJavaScript(code)
   wc.session.setPermissionRequestHandler((_wc,permission,done)=>{requests.push(permission);done(false)})
@@ -60,7 +60,7 @@ app.whenReady().then(async()=>{
   const noteOpen=async stage=>assert.equal(await js("document.querySelector('#note-tab-note').getAttribute('aria-selected')"),'true',stage)
   const click=async selector=>{await wait('!!document.querySelector('+JSON.stringify(selector)+')');await js('document.querySelector('+JSON.stringify(selector)+').click()')}
   const menu=async(selector,index)=>{
-    await wait(`document.querySelectorAll(${JSON.stringify(selector)}).length===3 && [...document.querySelectorAll(${JSON.stringify(selector)})].every(x=>x.naturalWidth===3)`)
+    await wait(`document.querySelectorAll(${JSON.stringify(selector)}).length===3 && [...document.querySelectorAll(${JSON.stringify(selector)})].every(x=>x.naturalWidth===3 && x.getClientRects().length>0)`)
     const prevented=await js(`(()=>{const image=document.querySelectorAll(${JSON.stringify(selector)})[${index}];return !image.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:innerWidth-1,clientY:innerHeight-1}))})()`)
     assert.equal(prevented,true)
     await wait("!!document.querySelector('.note-image-menu [role=menuitem]')")
@@ -78,6 +78,9 @@ app.whenReady().then(async()=>{
   }
   await wait("document.querySelectorAll('.session-row').length===2")
   await click('.session-row')
+  await wait("!!document.querySelector('#note-tab-note')")
+  if(await js("document.querySelector('#note-tab-note').getAttribute('aria-selected')")!=='true')await click('.session-reader [title="笔记与详情"]')
+  await noteOpen('the note must be visible before testing image actions')
   for(let index=0;index<files.length;index++){
     await menu('.note-preview img',index)
     await copy(index+1)
