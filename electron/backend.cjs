@@ -44,6 +44,16 @@ exports.start = async ({ handle, dir, emit, createHistory=createHarnessHistory }
       if(typeof value==='boolean' && value!==(settings.noteAutoSort!==false)) await change('noteAutoSort',value,'note-auto-sort')
       return settings.noteAutoSort!==false
     })
+    const notePin = () => ({enabled:settings.notePin?.enabled===true,pendingOnly:settings.notePin?.pendingOnly===true,onePerNote:settings.notePin?.onePerNote===true})
+    handle('note-pin', async (_, update) => {
+      if(update!==undefined){
+        const current=notePin()
+        if(!update || typeof update!=='object' || Array.isArray(update) || Object.keys(update).some(key=>!Object.hasOwn(current,key)||typeof update[key]!=='boolean')) throw Error('无效的笔记置顶设置')
+        const next={...current,...update}
+        if(Object.keys(current).some(key=>current[key]!==next[key]))await change('notePin',next,'note-pin')
+      }
+      return notePin()
+    })
     handle('session-content-default', async (_, value) => {
       if(typeof value==='boolean' && value!==(settings.showSessionContent!==false)) await change('showSessionContent',value,'session-content-default')
       return settings.showSessionContent!==false

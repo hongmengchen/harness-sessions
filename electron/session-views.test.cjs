@@ -80,6 +80,28 @@ test('session content default persists, broadcasts and preserves other settings'
   assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{listView:'recent',keep:123,showSessionContent:true})
 })
 
+test('note pin preferences persist independently and are shared across windows',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-pin-pref-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const file=path.join(dir,'settings.json'),methods={},events=[]
+  await fs.writeFile(file,JSON.stringify({listView:'recent',keep:123}))
+  const start=()=>require('./backend.cjs').start({dir,handle:(key,fn)=>methods[key]=(...args)=>fn(null,...args),emit:(...args)=>events.push(args)})
+  await start()
+  assert.deepEqual(await methods['note-pin'](),{enabled:false,pendingOnly:false,onePerNote:false})
+  await methods['note-pin']({enabled:true})
+  await methods['note-auto-sort'](false)
+  assert.deepEqual(await methods['note-pin']({pendingOnly:true}),{enabled:true,pendingOnly:true,onePerNote:false})
+  assert.deepEqual(await methods['note-pin']({onePerNote:true}),{enabled:true,pendingOnly:true,onePerNote:true})
+  await methods['note-pin']({enabled:false})
+  await start()
+  assert.deepEqual(await methods['note-pin'](),{enabled:false,pendingOnly:true,onePerNote:true})
+  await assert.rejects(methods['note-pin']({enabled:'true'}),/无效/)
+  await assert.rejects(methods['note-pin']({unexpected:true}),/无效/)
+  assert.equal(events.filter(([name])=>name==='note-pin').length,4)
+  assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),{listView:'recent',keep:123,notePin:{enabled:false,pendingOnly:true,onePerNote:true},noteAutoSort:false})
+})
+
 test('task copy accepts full multiline text and validates before invoking the clipboard',async t=>{
   const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'sessions-copy-'))

@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, BarChart3, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, useNotebooks } from './notebook.jsx'
+import { pinnedNoteSessions } from './note-pins.mjs'
 import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
@@ -33,6 +34,10 @@ function shortWorkspace(workspace) {
 
 function ipcMessage(error) {
   return error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+}
+
+function notePinValue(value) {
+  return {enabled:value?.enabled===true,pendingOnly:value?.pendingOnly===true,onePerNote:value?.onePerNote===true}
 }
 
 function CopyRef({ value, label = value }) {
@@ -490,11 +495,13 @@ export function HarnessHistory() {
   const [now,setNow] = useState(Date.now)
   const [visibleCount,setVisibleCount] = useState(60)
   const [autoSort,setAutoSort]=useState(null)
+  const [notePin,setNotePin]=useState(null)
   const [showContentByDefault,setShowContentByDefault]=useState(null)
   const [openRevision,setOpenRevision]=useState(0)
   const [settingBusy,setSettingBusy]=useState(false)
   const [settingError,setSettingError]=useState('')
   const noteSettings=useRef(null)
+  const notePinRevision=useRef(0)
   const scroll = useRef(null)
   const positions = useRef({})
   const receivedProject = useRef(false)
@@ -515,6 +522,14 @@ export function HarnessHistory() {
     }).catch(e=>{if(active&&!changed){setShowContentByDefault(true);setSettingError(ipcMessage(e))}})
     return ()=>{active=false;off?.()}
   },[])
+  useEffect(()=>{
+    let active=true,changed=false
+    const off=window.desk.on('note-pin',value=>{changed=true;notePinRevision.current++;setNotePin(notePinValue(value))})
+    window.desk.invoke('note-pin').then(value=>{
+      if(active&&!changed)setNotePin(notePinValue(value))
+    }).catch(e=>{if(active&&!changed){setNotePin(notePinValue(null));setSettingError(ipcMessage(e))}})
+    return ()=>{active=false;off?.()}
+  },[])
   async function changeAutoSort(value){
     setSettingBusy(true);setSettingError('')
     try{setAutoSort(await window.desk.invoke('note-auto-sort',value))}
@@ -524,6 +539,16 @@ export function HarnessHistory() {
   async function changeContentDefault(value){
     setSettingBusy(true);setSettingError('')
     try{setShowContentByDefault((await window.desk.invoke('session-content-default',value))!==false)}
+    catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
+  async function changeNotePin(key,value){
+    setSettingBusy(true);setSettingError('')
+    const revision=notePinRevision.current
+    try{
+      const result=await window.desk.invoke('note-pin',{[key]:value})
+      if(notePinRevision.current===revision)setNotePin(notePinValue(result))
+    }
     catch(e){setSettingError(ipcMessage(e))}
     finally{setSettingBusy(false)}
   }
@@ -760,9 +785,14 @@ export function HarnessHistory() {
     for (const session of matches) if (session.parentId) ids.add(session.provider+':'+session.parentId)
     return matches.length ? [{ ...group, sessions: group.sessions.filter(session=>ids.has(session.key)) }] : []
   })
-  const namedGroups = groups.filter(group => group.named)
-  const directoryGroups = groups.filter(group => !group.named)
   const shown = groups.flatMap(group => group.sessions)
+  const pinned = pinnedNoteSessions(shown,notes.allRows,notePin)
+  const pinnedKeys = new Set(pinned.map(session=>session.key))
+  const listGroups = groups.map(group=>({...group,sessions:group.sessions.filter(session=>!pinnedKeys.has(session.key))}))
+    .filter((group,index)=>group.sessions.length || !groups[index].sessions.length)
+  const namedGroups = listGroups.filter(group => group.named)
+  const directoryGroups = listGroups.filter(group => !group.named)
+  const listShown = listGroups.flatMap(group=>group.sessions)
   const selected = sessions.find(session => session.key === selectedKey) || (fallback?.key===selectedKey?fallback:null)
   useEffect(()=>{
     const publish=()=>window.desk.invoke('pet-selection',!document.hidden&&!overview&&!todo&&selected
@@ -773,13 +803,13 @@ export function HarnessHistory() {
     window.addEventListener('focus',publish)
     return ()=>{off?.();document.removeEventListener('visibilitychange',publish);window.removeEventListener('focus',publish)}
   },[selected?.provider,selected?.id,overview,todo])
-  const firstGroup = groups.find(group => group.named && group.sessions.length) || groups.find(group => group.sessions.length)
-  const timelineTree = sideTree(shown)
+  const firstGroup = listGroups.find(group => group.named && group.sessions.length) || listGroups.find(group => group.sessions.length)
+  const timelineTree = sideTree(listShown)
   const groupNames = new Map(groups.flatMap(group=>group.sessions.map(session=>[session.key,group.name])))
   const timeline = view === 'recent' ? timelineTree.roots.map(session=>({session,project:groupNames.get(session.key),
     stamp:(timelineTree.children.get(session.key)||[]).reduce((latest,child)=>Math.max(latest,child.updatedAt||0),session.updatedAt||0)}))
     .sort((a,b)=>b.stamp-a.stamp) : []
-  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selectedRoot(selected,shown))+1 : 0)
+  const end = Math.max(visibleCount, selected ? timeline.findIndex(row=>row.session.key===selectedRoot(selected,listShown))+1 : 0)
   const recent = shown.filter(session=>!session.archived).sort((a,b)=>b.updatedAt-a.updatedAt).slice(0,3)
   const paged = query ? currentSearch?.results || [] : matchingProviders
   const remaining = paged.filter(entry => entry.status === 'ready' && (entry.cursor != null || entry.retrySearch))
@@ -905,6 +935,17 @@ export function HarnessHistory() {
                 <label><span>待办自动排序<small>勾选后，同一列表的未完成任务排在前面；保留任务层级和各自顺序。</small></span>
                   <input type="checkbox" role="switch" aria-label="待办自动排序" checked={autoSort===true} disabled={autoSort===null||settingBusy} onChange={e=>changeAutoSort(e.target.checked)}/>
                 </label>
+                <label><span>置顶有笔记的会话</span>
+                  <input type="checkbox" role="switch" aria-label="置顶有笔记的会话" checked={notePin?.enabled===true} disabled={notePin===null||settingBusy} onChange={e=>changeNotePin('enabled',e.target.checked)}/>
+                </label>
+                {notePin?.enabled&&<div className="note-pin-options">
+                  <label><span>仅置顶含未完成待办的会话</span>
+                    <input type="checkbox" role="switch" aria-label="仅置顶含未完成待办的会话" checked={notePin.pendingOnly} disabled={settingBusy} onChange={e=>changeNotePin('pendingOnly',e.target.checked)}/>
+                  </label>
+                  <label><span>共享笔记只置顶一个会话<small>按会话最近更新时间选择。</small></span>
+                    <input type="checkbox" role="switch" aria-label="共享笔记只置顶一个会话" checked={notePin.onePerNote} disabled={settingBusy} onChange={e=>changeNotePin('onePerNote',e.target.checked)}/>
+                  </label>
+                </div>}
                 {settingError&&<p role="alert">{settingError}</p>}
               </div>
             </details></div>
@@ -940,6 +981,10 @@ export function HarnessHistory() {
           {(todo||query)&&<NoteResults rows={matchingNotes} todo={todo&&!allNotes} open={openNote} toggle={notes.toggle} logo={id=><AgentLogo id={id}/>}/>}
           {!todo&&<>
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
+          {pinned.length>0&&<section className="session-pinned" aria-label="笔记置顶的会话">
+            <h2 className="session-list-label">笔记置顶</h2>
+            {pinned.map(session=><SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession} project={view==='recent'?groupNames.get(session.key):undefined}/>)}
+          </section>}
           {view==='recent' && timeline.length>0 && <section className="session-recent" aria-label="最近更新的会话">
             {timeline.slice(0,end).map(({session,project})=><SessionTree key={session.key} session={session} project={project} childrenById={timelineTree.children} selected={selected} selectSession={selectSession}/>)}
             {timeline.length>end && <button className="session-expand" onClick={()=>setVisibleCount(end+60)}>展开更多 · 还有 {timeline.length-end} 条</button>}
