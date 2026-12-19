@@ -18,3 +18,5 @@ shell/
 
 /native/line-index/target/
 /electron/line-index.wasm
+/runtime/theme.css
+/electron/open-project.cjs
