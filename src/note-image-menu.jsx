@@ -35,12 +35,17 @@ export function useNoteImageMenu(session,scope){
   const panel=useRef(null),serial=useRef(0),timer=useRef(null),latest=useRef(scope)
   latest.current=scope
   function close(){serial.current++;clearTimeout(timer.current);setMenu(null)}
+  function dismissWithEscape(event){
+    if(event.key!=='Escape')return
+    event.preventDefault();event.stopPropagation();close()
+    if(menu?.image.isConnected)menu.image.focus({preventScroll:true})
+  }
   useEffect(()=>{close()},[scope])
   useEffect(()=>()=>{serial.current++;clearTimeout(timer.current)},[])
   useLayoutEffect(()=>{
     if(!menu)return
     const outside=e=>{if(!panel.current?.contains(e.target))close()}
-    const key=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();if(menu.image.isConnected)menu.image.focus({preventScroll:true})}}
+    const key=e=>dismissWithEscape(e)
     const changed=()=>close()
     document.addEventListener('pointerdown',outside,true)
     document.addEventListener('keydown',key,true)
@@ -90,7 +95,7 @@ export function useNoteImageMenu(session,scope){
       setMenu(value=>value?.id===current.id?{...value,status:'error',message}:value)
     }
   }
-  const popup=menu&&createPortal(<div ref={panel} className="note-image-menu" role="menu" aria-label="图片操作">
+  const popup=menu&&createPortal(<div ref={panel} className="note-image-menu" role="menu" aria-label="图片操作" onKeyDown={dismissWithEscape}>
     <button type="button" role="menuitem" disabled={menu.status==='copying'} onClick={copy}>
       {menu.status==='copied'?<Check size={15}/>:<Copy size={15}/>} {menu.status==='copied'?'已复制':menu.status==='copying'?'正在复制…':'复制图片'}
     </button>

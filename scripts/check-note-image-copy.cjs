@@ -57,6 +57,7 @@ app.whenReady().then(async()=>{
   nativeTheme.themeSource='dark'
   await win.loadFile(path.join(root,'dist/index.html'))
   const wait=async code=>{for(let i=0;i<120;i++){if(await js(code))return;await delay(50)}throw Error('Timed out: '+code)}
+  const noteOpen=async stage=>assert.equal(await js("document.querySelector('#note-tab-note').getAttribute('aria-selected')"),'true',stage)
   const click=async selector=>{await wait('!!document.querySelector('+JSON.stringify(selector)+')');await js('document.querySelector('+JSON.stringify(selector)+').click()')}
   const menu=async(selector,index)=>{
     await wait(`document.querySelectorAll(${JSON.stringify(selector)}).length===3 && [...document.querySelectorAll(${JSON.stringify(selector)})].every(x=>x.naturalWidth===3)`)
@@ -89,10 +90,12 @@ app.whenReady().then(async()=>{
   await wait("document.querySelector('.note-image-menu [role=alert]')?.textContent.includes('复制失败')")
   assert.equal(copies.length,3)
   rejectCopy=false;await copy(4)
+  await noteOpen('note remains open after image copy')
   await menu('.note-preview img',0)
+  await noteOpen('note remains open before dismissing image menu')
   await js("document.querySelector('.note-image-menu button').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
   await wait("!document.querySelector('.note-image-menu')")
-  assert.equal(await js("document.querySelector('#note-tab-note').getAttribute('aria-selected')"),'true')
+  await noteOpen('Escape dismisses only the image menu')
   await menu('.note-preview img',0)
   await js("document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}))")
   await wait("!document.querySelector('.note-image-menu')")
