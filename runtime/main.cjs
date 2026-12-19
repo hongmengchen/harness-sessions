@@ -1,4 +1,4 @@
-const {app,BrowserWindow,WebContentsView,ipcMain,nativeTheme,dialog,shell,clipboard,Tray,Menu,powerMonitor}=require('electron')
+const {app,BrowserWindow,WebContentsView,ipcMain,nativeTheme,dialog,shell,clipboard,ClipboardItem,nativeImage,Tray,Menu,powerMonitor}=require('electron')
 const fs=require('node:fs')
 const os=require('node:os')
 const path=require('node:path')
@@ -149,12 +149,13 @@ function harden(wc){
   wc.session.setPermissionRequestHandler((_wc,_perm,done)=>done(false))
 }
 function native(manifest,action,value){
-  const permission={directory:'dialogs',confirm:'dialogs',trash:'trash',copy:'copy',external:'external'}[action]
+  const permission={directory:'dialogs',confirm:'dialogs',trash:'trash',copy:'copy','copy-image':'copy',external:'external'}[action]
   if(!permission || !manifest.permissions.includes(permission)) throw Error('操作未授权')
   if(action==='directory')return dialog.showOpenDialog(win,value)
   if(action==='confirm')return dialog.showMessageBox(win,value)
   if(action==='trash')return shell.trashItem(value)
   if(action==='copy')return clipboard.writeText(value)
+  if(action==='copy-image')return require('./image-clipboard.cjs').copyImage(value,{clipboard,ClipboardItem,nativeImage})
   if(action==='external' && /^https?:\/\//i.test(value))return shell.openExternal(value)
   throw Error('链接无效')
 }

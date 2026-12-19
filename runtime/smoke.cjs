@@ -31,6 +31,21 @@ exports.run=async({win,live,host,catalog,desk,dir,config,legacy,installed})=>{
       await t.service.call('mode',false)
       assert.equal(await t.service.call('mode'),false)
       await t.service.call('harness-recent')
+      if(t.manifest.methods.includes('note-copy-image')){
+        const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+        const source={provider:'codex',id:'clipboard-fixture',title:'fixture'}
+        const src=await t.service.call('notebook','image',source,{ext:'png',base64:png})
+        const {clipboard}=require('electron'),original=clipboard.write
+        let copied=null
+        const fake=async items=>{copied=Buffer.from(await (await items[0].getType('image/png')).arrayBuffer())}
+        try{
+          clipboard.write=fake
+          assert.equal(clipboard.write,fake,'smoke must not modify the system clipboard')
+          await t.service.call('note-copy-image',source,src,png)
+          assert.equal(copied?.toString('base64'),png)
+        }finally{clipboard.write=original}
+        console.log('Standalone image clipboard host and worker passed')
+      }
     }
     if(t.manifest.methods.includes('GetStats')){
       await t.service.call('Scan','','')

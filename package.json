@@ -1,7 +1,7 @@
 {
   "name": "harness-sessions",
   "productName": "Harness Sessions",
-  "version": "1.22.0",
+  "version": "1.23.0",
   "description": "Browse local Codex, Claude Code and Antigravity conversations",
   "author": "hongmengchen",
   "license": "MIT",
@@ -12,10 +12,10 @@
     "start": "electron .",
     "dist": "npm run build && electron-builder --win nsis --x64 --publish never",
     "test": "npm run test:node",
-    "test:node": "node --test electron/*.test.cjs runtime/external-session.test.cjs",
+    "test:node": "node --test electron/*.test.cjs runtime/external-session.test.cjs runtime/image-clipboard.test.cjs",
     "plugin": "vite build && node runtime/package-plugin.cjs",
     "smoke": "electron . --smoke",
-    "test:ui": "electron scripts/check-sessions.cjs && electron scripts/check-side.cjs && electron scripts/check-shared-notes.cjs && electron scripts/check-content-toggle.cjs && electron scripts/check-note-copy.cjs && electron scripts/check-overview.cjs && electron scripts/check-note-pin.cjs",
+    "test:ui": "electron scripts/check-sessions.cjs && electron scripts/check-side.cjs && electron scripts/check-shared-notes.cjs && electron scripts/check-content-toggle.cjs && electron scripts/check-note-copy.cjs && electron scripts/check-note-image-copy.cjs && electron scripts/check-overview.cjs && electron scripts/check-note-pin.cjs",
     "shell": "vite build runtime --base ./ --outDir ../shell --emptyOutDir"
   },
   "dependencies": {
