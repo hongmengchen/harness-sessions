@@ -114,6 +114,12 @@
 .note-editor .cm-task-checkbox{accent-color:var(--accent);cursor:pointer}
 .note-editor .cm-note-image{display:inline-block;max-width:100%;color:var(--muted)}
 .note-editor .cm-note-image img{display:block;max-width:100%;height:auto;border-radius:5px}
+.note-editor .cm-note-image img:focus-visible,.note-preview img:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.note-image-menu{position:fixed;z-index:2100;min-width:120px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 22px #0004;color:var(--ink);font-size:12px}
+.note-image-menu button{display:flex;align-items:center;gap:7px;width:100%;padding:7px 9px;border:0;border-radius:5px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.note-image-menu button:hover,.note-image-menu button:focus-visible{background:var(--raised);outline:none}
+.note-image-menu button:disabled{color:var(--muted);cursor:wait}
+.note-image-menu [role=alert]{display:block;max-width:200px;padding:4px 9px;color:var(--warn)}
 .note-scroll{position:relative;background:var(--base)}
 .note-read-caret{position:absolute;width:1px;background:var(--ink);pointer-events:none;z-index:1}
 .note-scroll:focus-visible,.session-reader:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}

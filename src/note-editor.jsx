@@ -47,6 +47,9 @@ class NoteImage extends WidgetType {
     }
     const img=document.createElement('img')
     img.alt=this.alt||'截图'
+    img.dataset.noteImage=this.src
+    img.tabIndex=0
+    img.title='右键复制图片'
     container.append(img)
     this.load(this.src).then(url=>{
       if(!container.isConnected || !/^data:image\/(png|jpeg|webp);base64,/.test(url))return

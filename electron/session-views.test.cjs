@@ -117,3 +117,21 @@ test('task copy accepts full multiline text and validates before invoking the cl
   }
   assert.equal(calls.length,1)
 })
+
+test('image copy only reads an attachment belonging to the selected note',async t=>{
+  const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os')
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'session-image-copy-'))
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}))
+  const methods={}
+  await require('./backend.cjs').start({dir,handle:(name,fn)=>methods[name]=fn,emit:()=>{}})
+  const session={provider:'codex',id:'fixture'},other={provider:'codex',id:'other'}
+  const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const src=await methods.notebook(null,'image',session,{ext:'png',base64:png})
+  const writes=[],native=(action,value)=>writes.push({action,value})
+  await methods['note-copy-image'](native,session,src,png)
+  assert.deepEqual(writes,[{action:'copy-image',value:png}])
+  await assert.rejects(methods['note-copy-image'](native,other,src,png))
+  await assert.rejects(methods['note-copy-image'](native,session,'../../secret.png',png))
+  await assert.rejects(methods['note-copy-image'](native,session,src,''))
+  assert.equal(writes.length,1)
+})
