@@ -1,6 +1,6 @@
 {
   "productName": "Harness Sessions 2",
-  "version": "2.0.0-beta.4",
+  "version": "2.0.0-beta.5",
   "identifier": "com.hongmengchen.v2.harness-sessions",
   "build": {
     "frontendDist": "generated/web"
@@ -40,7 +40,12 @@
     }
   },
   "plugins": {
-    "updater": { "pubkey": "", "endpoints": [] }
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4RjhFMzg0RTA4MDIzQ0IKUldUTEk0RGdoT1A0eUh1ZzQvY05sejd5eTF4SWpJcUJpVVJtVGFJR2FFVk1CMy9HenFnZDNxSFoK",
+      "endpoints": [
+        "https://github.com/hongmengchen/harness-sessions/releases/latest/download/latest.json"
+      ]
+    }
   },
   "bundle": {
     "active": true,
@@ -61,6 +66,7 @@
           "English"
         ]
       }
-    }
+    },
+    "createUpdaterArtifacts": true
   }
 }
