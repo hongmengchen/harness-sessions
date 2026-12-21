@@ -8,6 +8,7 @@ import {captureTaskMotion} from './note-motion.js'
 import {browserSourceOffset,noteTextPositions} from './note-caret.js'
 import {useNoteImageMenu} from './note-image-menu.jsx'
 import {ipcMessage as reason} from './api.js'
+import {notebookError,notebookRows} from './notebook-data.mjs'
 import './notebook.css'
 
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
@@ -48,8 +49,8 @@ export function useNotebooks(query){
     let live=true
     call('list').then(data=>{
       if(!live)return
-      setRows((data||[]).filter(x=>!x.error))
-      report(data?.find(x=>x.error)?.error||'')
+      setRows(notebookRows(data).filter(x=>!x?.error))
+      report(notebookError(data))
       setLoaded(true)
     }).catch(e=>{if(live){report(reason(e));setLoaded(true)}})
     return ()=>{live=false}
@@ -59,7 +60,7 @@ export function useNotebooks(query){
     if(!query)return
     let live=true
     const timer=setTimeout(()=>call('list',{}, {query}).then(data=>{
-      if(live)setMatches((data||[]).filter(x=>!x.error))
+      if(live){setMatches(notebookRows(data).filter(x=>!x?.error));if(notebookError(data))report(notebookError(data))}
     }).catch(e=>report(reason(e))),180)
     return ()=>{live=false;clearTimeout(timer)}
   },[query,version])
