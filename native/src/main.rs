@@ -221,7 +221,7 @@ impl Service {
             let payload = v.get("payload").unwrap_or(&v);
             if provider == "codex" {
                 if let Some(x) = payload.get("id").and_then(Value::as_str) {
-                    if !x.is_empty() && is_uuid(x) {
+                    if !x.is_empty() {
                         id = x.into();
                     }
                 }
