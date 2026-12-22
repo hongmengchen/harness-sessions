@@ -30,13 +30,15 @@
 .source-status{position:sticky;z-index:2;top:0;background:var(--panel);text-align:center;border-radius:8px;color:var(--accent);font-size:12px}
 .notebook:not([hidden]){display:flex}
 .notebook{flex-direction:column;min-width:0;position:relative;width:min(var(--note-width),46%);background:var(--panel);border-left:1px solid var(--line)}
-.notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:8px}
-.notebook header [role=tablist]{display:flex;align-items:center;gap:8px;height:100%;min-width:0}
-.notebook header button{height:100%;border:0;border-radius:0;border-bottom:2px solid transparent;padding-inline:6px;font-size:13px}
+.notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:8px;min-width:0}
+.notebook header [role=tablist]{display:flex;align-items:center;gap:8px;height:100%;flex:none;white-space:nowrap}
+.notebook header [role=tablist] button{flex:none;white-space:nowrap}
+.notebook header>button{flex:none;white-space:nowrap}
+.notebook header button{height:100%;border:0;border-radius:0;border-bottom:2px solid transparent;padding-inline:6px;font-size:13px;white-space:nowrap}
 .notebook header [role=tab][aria-selected=true]{border-color:var(--accent);color:var(--ink);font-weight:600}
 .notebook header>button:last-child,.notebook footer>:last-child,.note-tools span{margin-left:auto}
 .reader-layout[data-content-visible=false] .notebook:not([hidden]){position:relative;inset:auto;flex:1;width:auto;border-left:0;box-shadow:none}
-.notebook .notebook-session-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto;color:var(--muted);font-size:12px}
+.notebook .notebook-session-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto;color:var(--muted);font-size:12px;text-align:right}
 .notebook header .notebook-session-title+button{margin-left:0}
 .notebook header .show-session-content{flex:none;color:var(--accent)}
 .notebook-content:not([hidden]){display:flex}

@@ -449,6 +449,14 @@ export function HarnessHistory() {
     }).catch(e=>{if(active&&!changed){setNotePin(notePinValue(null));setSettingError(ipcMessage(e))}})
     return ()=>{active=false;off?.()}
   },[])
+  useEffect(()=>{
+    const close=e=>{
+      const el=noteSettings.current
+      if(el?.open && !el.contains(e.target)) el.open=false
+    }
+    document.addEventListener('pointerdown',close)
+    return ()=>document.removeEventListener('pointerdown',close)
+  },[])
   async function changeAutoSort(value){
     setSettingBusy(true);setSettingError('')
     try{setAutoSort(await window.desk.invoke('note-auto-sort',value))}
@@ -854,7 +862,7 @@ export function HarnessHistory() {
               {archived ? <ArchiveRestore size={16}/> : <Archive size={16}/>}
             </button>
             <button className="harness-refresh" aria-label="刷新会话" title="刷新会话" onClick={refresh} disabled={busy}><RefreshCw size={16} className={busy ? 'spin' : ''}/></button>
-            <details className="session-settings" ref={noteSettings} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){noteSettings.current.open=false;noteSettings.current.querySelector('summary')?.focus()}}}>
+            <details className="session-settings" ref={noteSettings} onBlur={e=>{if(e.relatedTarget && !e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false}} onKeyDown={e=>{if(e.key==='Escape'){noteSettings.current.open=false;noteSettings.current.querySelector('summary')?.focus()}}}>
               <summary className="harness-refresh" aria-label="会话设置" title="会话设置"><Settings2 size={16}/></summary>
               <div className="session-settings-panel" role="group" aria-label="会话设置">
                 <strong>会话设置</strong>

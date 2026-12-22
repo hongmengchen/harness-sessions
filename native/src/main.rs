@@ -1,3 +1,4 @@
+mod antigravity_db;
 mod notebook;
 mod sha256;
 
@@ -6,8 +7,9 @@ use notebook::Notebook;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::{HashMap, HashSet},
     env, fs,
-    io::Read,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     time::{Duration, Instant, UNIX_EPOCH},
 };
@@ -15,7 +17,19 @@ use std::{
 const ID: &str = "harness-sessions";
 const PAGE: usize = 40;
 const HEADER_BYTES: u64 = 64 * 1024;
+const TAIL_BYTES: u64 = 64 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotePin {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    pending_only: bool,
+    #[serde(default)]
+    one_per_note: bool,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
@@ -25,6 +39,8 @@ struct Settings {
     list_view: String,
     #[serde(default = "default_true")]
     note_auto_sort: bool,
+    #[serde(default)]
+    note_pin: NotePin,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -32,6 +48,7 @@ impl Default for Settings {
             final_only: true,
             list_view: default_view(),
             note_auto_sort: true,
+            note_pin: NotePin::default(),
         }
     }
 }
@@ -54,15 +71,32 @@ struct Session {
     updated_at: u64,
     #[serde(default)]
     archived: bool,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    relation_kind: Option<String>,
+    #[serde(default)]
+    project_id: Option<String>,
+    #[serde(default)]
+    roots: Vec<String>,
+    #[serde(default)]
+    summary_only: bool,
     #[serde(skip)]
     file: PathBuf,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ProjectInfo {
+    id: String,
+    name: String,
+    roots: Vec<String>,
 }
 
 struct Service {
     dir: PathBuf,
     settings: Settings,
     notebook: Notebook,
-    cache: Option<(Instant, Vec<Session>)>,
+    cache: Option<(Instant, Vec<Session>, Vec<ProjectInfo>)>,
 }
 
 impl Service {
@@ -127,32 +161,284 @@ impl Service {
         }
         out
     }
-    /// Directly locate Antigravity transcript logs without walking artifacts/scratch.
-    fn antigravity_files(gemini: &Path) -> Vec<(String, PathBuf)> {
-        let mut out = Vec::new();
-        for folder in ["antigravity", "antigravity-cli", "antigravity-insiders"] {
-            let brain = gemini.join(folder).join("brain");
-            let Ok(rd) = fs::read_dir(&brain) else {
+    /// Read Antigravity named projects from `.gemini/config/projects/*.json`.
+    fn antigravity_projects(gemini: &Path) -> Vec<ProjectInfo> {
+        let mut projects = Vec::new();
+        let Ok(rd) = fs::read_dir(gemini.join("config").join("projects")) else {
+            return projects;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() || p.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let Ok(data) = fs::read(&p) else { continue };
+            let Ok(v) = serde_json::from_slice::<Value>(&data) else {
                 continue;
             };
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if !is_uuid(&name) {
+            if v.get("sidecar").and_then(Value::as_bool).unwrap_or(false) {
+                continue;
+            }
+            let (Some(id), Some(name)) = (
+                v.get("id").and_then(Value::as_str),
+                v.get("name").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if id.is_empty() || name.trim().is_empty() {
+                continue;
+            }
+            let mut roots = Vec::new();
+            if let Some(arr) = v
+                .get("projectResources")
+                .and_then(|r| r.get("resources"))
+                .and_then(Value::as_array)
+            {
+                for r in arr {
+                    let uri = r
+                        .get("gitFolder")
+                        .and_then(|x| x.get("folderUri"))
+                        .or_else(|| r.get("folder").and_then(|x| x.get("folderUri")))
+                        .or_else(|| r.get("folderUri"))
+                        .and_then(Value::as_str);
+                    if let Some(u) = uri {
+                        let d = antigravity_db::decode_file_uri(u);
+                        if !d.is_empty() {
+                            roots.push(d);
+                        }
+                    }
+                }
+            }
+            projects.push(ProjectInfo {
+                id: format!("antigravity:{id}"),
+                name: name.trim().to_string(),
+                roots,
+            });
+        }
+        projects
+    }
+    /// Directly locate Antigravity transcript logs and join with `conversation_summaries.db`.
+    fn antigravity_sessions(gemini: &Path) -> (Vec<Session>, Vec<ProjectInfo>) {
+        let projects = Self::antigravity_projects(gemini);
+        let project_ids: HashSet<String> = projects.iter().map(|p| p.id.clone()).collect();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for folder in ["antigravity", "antigravity-cli", "antigravity-insiders"] {
+            let root = gemini.join(folder);
+            let summaries = antigravity_db::read_summaries(&root);
+            let mut log_files: HashMap<String, PathBuf> = HashMap::new();
+            if let Ok(rd) = fs::read_dir(root.join("brain")) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !is_uuid(&name) {
+                        continue;
+                    }
+                    let logs = e.path().join(".system_generated").join("logs");
+                    for candidate in ["transcript_full.jsonl", "transcript.jsonl"] {
+                        let file = logs.join(candidate);
+                        if let Ok(m) = fs::metadata(&file) {
+                            if m.is_file() && m.len() > 0 {
+                                log_files.insert(name, file);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut ids: Vec<String> = summaries.keys().cloned().collect();
+            for k in log_files.keys() {
+                if !summaries.contains_key(k) {
+                    ids.push(k.clone());
+                }
+            }
+            for id in ids {
+                if !is_uuid(&id) || !seen.insert(id.clone()) {
                     continue;
                 }
-                let logs = e.path().join(".system_generated").join("logs");
-                for candidate in ["transcript.jsonl", "transcript_full.jsonl"] {
-                    let file = logs.join(candidate);
-                    if let Ok(m) = fs::metadata(&file) {
-                        if m.is_file() && m.len() > 0 {
-                            out.push((name, file));
-                            break;
+                let row = summaries.get(&id);
+                let file = log_files.remove(&id);
+                let mut parsed = file
+                    .clone()
+                    .and_then(|f| Self::session_from(f, "antigravity", Some(id.clone())));
+                let has_summary_data = row.is_some_and(|r| {
+                    r.step_count > 0
+                        || !r.title.trim().is_empty()
+                        || !r.preview.trim().is_empty()
+                        || !r.project_id.is_empty()
+                        || !r.parent_conversation_id.is_empty()
+                });
+                if parsed.is_none() && !has_summary_data {
+                    continue;
+                }
+                let mut title = row
+                    .map(|r| {
+                        let t = r.title.trim();
+                        if !t.is_empty() {
+                            t.to_string()
+                        } else {
+                            r.preview.trim().to_string()
+                        }
+                    })
+                    .unwrap_or_default();
+                if title.is_empty() {
+                    title = parsed
+                        .as_ref()
+                        .map(|s| s.title.clone())
+                        .filter(|t| t != "未命名会话")
+                        .unwrap_or_default();
+                }
+                if title.is_empty() {
+                    if let Some(agent) = row.map(|r| r.agent_name.trim()).filter(|a| !a.is_empty()) {
+                        title = format!("子会话 · {agent}");
+                    } else {
+                        title = "未命名会话".into();
+                    }
+                }
+                let mut roots = Vec::new();
+                if let Some(r) = row {
+                    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&r.workspace_uris) {
+                        for u in arr.iter().filter_map(Value::as_str) {
+                            let d = antigravity_db::decode_file_uri(u);
+                            if !d.is_empty() {
+                                roots.push(d);
+                            }
+                        }
+                    }
+                }
+                let workspace = roots.first().cloned().unwrap_or_default();
+                let updated_at = row
+                    .and_then(|r| {
+                        let ts = r.last_modified_time.replace(' ', "T");
+                        parse_timestamp_ms(&ts)
+                    })
+                    .or_else(|| parsed.as_ref().map(|s| s.updated_at))
+                    .unwrap_or(0);
+                let project_id = row
+                    .map(|r| format!("antigravity:{}", r.project_id))
+                    .filter(|pid| project_ids.contains(pid));
+                let parent_id = row
+                    .map(|r| r.parent_conversation_id.trim().to_string())
+                    .filter(|p| !p.is_empty() && p != &id);
+                let relation_kind = parent_id.as_ref().map(|_| "child".to_string());
+                let session = Session {
+                    id,
+                    title: clip(&title.replace(['\r', '\n'], " "), 160),
+                    workspace,
+                    provider: "antigravity".into(),
+                    updated_at,
+                    archived: false,
+                    parent_id,
+                    relation_kind,
+                    project_id,
+                    roots,
+                    summary_only: file.is_none(),
+                    file: parsed
+                        .take()
+                        .map(|s| s.file)
+                        .unwrap_or_default(),
+                };
+                out.push(session);
+            }
+        }
+        (out, projects)
+    }
+    /// Read Claude Desktop metadata (`claude-code-sessions`) for side chats, child sessions, and fallback titles.
+    fn claude_desktop_meta(known: &HashSet<String>) -> (HashMap<String, (String, String)>, HashMap<String, String>) {
+        let mut relations: HashMap<String, (String, String)> = HashMap::new();
+        let mut titles: HashMap<String, String> = HashMap::new();
+        let mut conflicts = HashSet::new();
+        let mut roots = Vec::new();
+        if let Some(app_data) = env::var_os("APPDATA") {
+            roots.push(PathBuf::from(app_data).join("Claude").join("claude-code-sessions"));
+        }
+        if let Some(local_data) = env::var_os("LOCALAPPDATA") {
+            let dir = PathBuf::from(local_data).join("Claude-Data");
+            if let Ok(rd) = fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if e.path().is_dir() && name.to_ascii_lowercase().starts_with("claude_") {
+                        roots.push(e.path().join("claude-code-sessions"));
+                    }
+                }
+            }
+        }
+        for root in roots {
+            let Ok(accounts) = fs::read_dir(&root) else { continue };
+            for acc in accounts.flatten() {
+                if !acc.path().is_dir() { continue; }
+                let Ok(orgs) = fs::read_dir(acc.path()) else { continue };
+                for org in orgs.flatten() {
+                    let folder = org.path();
+                    if !folder.is_dir() { continue; }
+                    let mut by_native: HashMap<String, Option<String>> = HashMap::new();
+                    let mut by_cli: HashMap<String, Option<String>> = HashMap::new();
+                    let mut rows = Vec::new();
+                    let Ok(entries) = fs::read_dir(&folder) else { continue };
+                    for entry in entries.flatten().take(10_000) {
+                        let p = entry.path();
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        if !p.is_file() || !fname.to_ascii_lowercase().ends_with(".json") {
+                            continue;
+                        }
+                        if let Ok(m) = fs::metadata(&p) {
+                            if m.len() > 1024 * 1024 { continue; }
+                        }
+                        let Ok(raw) = fs::read(&p) else { continue };
+                        let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
+                        let Some(cli) = v.get("cliSessionId").and_then(Value::as_str) else { continue };
+                        if !is_uuid(cli) || !known.contains(cli) { continue; }
+                        if let Some(t) = v.get("title").and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()) {
+                            titles.entry(cli.to_string()).or_insert_with(|| t.to_string());
+                        }
+                        let native = fname.trim_end_matches(".json").to_string();
+                        let detached = v.get("lineageDetached").and_then(Value::as_bool).unwrap_or(false);
+                        let spawned = v.get("spawnedFrom");
+                        let from_id = spawned
+                            .and_then(|x| x.get("sessionId"))
+                            .and_then(Value::as_str)
+                            .or_else(|| v.get("forkedFromSessionId").and_then(Value::as_str))
+                            .map(String::from);
+                        let btw = spawned
+                            .and_then(|x| x.get("btw"))
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        by_native
+                            .entry(native.clone())
+                            .and_modify(|x| *x = None)
+                            .or_insert_with(|| Some(cli.to_string()));
+                        by_cli
+                            .entry(cli.to_string())
+                            .and_modify(|x| *x = None)
+                            .or_insert_with(|| Some(cli.to_string()));
+                        if !detached {
+                            if let Some(fid) = from_id {
+                                rows.push((cli.to_string(), fid, btw));
+                            }
+                        }
+                    }
+                    for (cli, fid, btw) in rows {
+                        let parent = by_native
+                            .get(&fid)
+                            .and_then(Clone::clone)
+                            .or_else(|| by_cli.get(&fid).and_then(Clone::clone));
+                        let Some(parent) = parent else { continue };
+                        if parent == cli { continue; }
+                        let kind = if btw { "side" } else { "child" }.to_string();
+                        if let Some(prev) = relations.get(&cli) {
+                            if prev.0 != parent || prev.1 != kind {
+                                conflicts.insert(cli);
+                            }
+                        } else {
+                            relations.insert(cli, (parent, kind));
                         }
                     }
                 }
             }
         }
-        out
+        for id in conflicts {
+            relations.remove(&id);
+        }
+        (relations, titles)
     }
     /// Read at most `max_bytes` from a plain JSONL or Zstd-compressed log.
     fn read_prefix(file: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -165,6 +451,28 @@ impl Service {
             f.take(max_bytes).read_to_end(&mut buf).map_err(err)?;
         }
         Ok(buf)
+    }
+    /// Read the last `max_bytes` from a plain JSONL file (for trailing `custom-title` / `summary` / `last-prompt`).
+    fn read_tail(file: &Path, max_bytes: u64) -> Vec<u8> {
+        let Ok(mut f) = fs::File::open(file) else {
+            return Vec::new();
+        };
+        let Ok(len) = f.metadata().map(|m| m.len()) else {
+            return Vec::new();
+        };
+        if len <= max_bytes {
+            return Vec::new();
+        }
+        if f.seek(SeekFrom::Start(len - max_bytes)).is_err() {
+            return Vec::new();
+        }
+        let mut buf = Vec::new();
+        let _ = f.read_to_end(&mut buf);
+        // Drop partial first line
+        if let Some(pos) = buf.iter().position(|b| *b == b'\n') {
+            buf.drain(..=pos);
+        }
+        buf
     }
     fn bytes(file: &Path) -> Result<Vec<u8>> {
         let raw = fs::read(file).map_err(err)?;
@@ -204,6 +512,8 @@ impl Service {
             return None;
         }
         let mut title = String::new();
+        let mut custom_title = String::new();
+        let mut last_prompt = String::new();
         let mut workspace = String::new();
         let mut updated = meta
             .modified()
@@ -211,7 +521,7 @@ impl Service {
             .duration_since(UNIX_EPOCH)
             .ok()?
             .as_millis() as u64;
-        for line in bytes.split(|b| *b == b'\n').take(120) {
+        for line in bytes.split(|b| *b == b'\n').take(160) {
             if line.is_empty() {
                 continue;
             }
@@ -234,6 +544,22 @@ impl Service {
                     .unwrap_or("")
                     .into();
             }
+            let kind = payload
+                .get("type")
+                .and_then(Value::as_str)
+                .or_else(|| v.get("type").and_then(Value::as_str))
+                .unwrap_or("");
+            if provider == "claude" {
+                if let Some(ct) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    custom_title = ct.replace(['\r', '\n'], " ");
+                } else if custom_title.is_empty() {
+                    if let Some(sum) = v.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        custom_title = sum.replace(['\r', '\n'], " ");
+                    } else if let Some(ai) = v.get("aiTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        custom_title = ai.replace(['\r', '\n'], " ");
+                    }
+                }
+            }
             if title.is_empty() {
                 title = payload
                     .get("title")
@@ -244,14 +570,11 @@ impl Service {
                     .trim()
                     .replace(['\r', '\n'], " ");
                 if title.is_empty() {
-                    let kind = payload
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .or_else(|| v.get("type").and_then(Value::as_str))
-                        .unwrap_or("");
-                    if (provider == "codex" && kind == "userMessage")
-                        || (provider == "claude" && kind == "user")
-                        || (provider == "antigravity" && kind == "USER_INPUT")
+                    let is_meta = v.get("isMeta").and_then(Value::as_bool).unwrap_or(false);
+                    if !is_meta
+                        && ((provider == "codex" && kind == "userMessage")
+                            || (provider == "claude" && kind == "user")
+                            || (provider == "antigravity" && kind == "USER_INPUT"))
                     {
                         let raw = if provider == "claude" {
                             v.get("message")
@@ -261,10 +584,8 @@ impl Service {
                         } else {
                             Self::text(payload.get("content").unwrap_or(&Value::Null))
                         };
-                        let cleaned = extract_user_request(&raw)
-                            .trim()
-                            .replace(['\r', '\n'], " ");
-                        if !cleaned.is_empty() && !cleaned.starts_with("<environment_context>") {
+                        let cleaned = clean_title_text(&raw);
+                        if !cleaned.is_empty() {
                             title = cleaned;
                         }
                     }
@@ -275,74 +596,198 @@ impl Service {
                     updated = updated.max(ts);
                 }
             }
-            if !id.is_empty() && !workspace.is_empty() && !title.is_empty() {
+            if provider != "claude" && !id.is_empty() && !workspace.is_empty() && !title.is_empty() {
                 break;
             }
         }
-        if title.is_empty() {
-            title = "未命名会话".into();
+        // Scan trailing bytes for Claude custom-title / summary / ai-title / last-prompt
+        if provider == "claude" && custom_title.is_empty() {
+            let tail = Self::read_tail(&file, TAIL_BYTES);
+            for line in tail.split(|b| *b == b'\n').rev() {
+                if line.is_empty() {
+                    continue;
+                }
+                let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                    continue;
+                };
+                if let Some(ct) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                    custom_title = ct.replace(['\r', '\n'], " ");
+                    break;
+                }
+                if custom_title.is_empty() {
+                    if let Some(sum) = v.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        custom_title = sum.replace(['\r', '\n'], " ");
+                    } else if let Some(ai) = v.get("aiTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                        custom_title = ai.replace(['\r', '\n'], " ");
+                    }
+                }
+                if last_prompt.is_empty() {
+                    if let Some(lp) = v.get("lastPrompt").and_then(Value::as_str) {
+                        let cleaned = clean_title_text(lp);
+                        if !cleaned.is_empty() {
+                            last_prompt = cleaned;
+                        }
+                    }
+                }
+                if let Some(t) = v.get("timestamp").and_then(Value::as_str) {
+                    if let Some(ts) = parse_timestamp_ms(t) {
+                        updated = updated.max(ts);
+                    }
+                }
+            }
         }
+        let final_title = if !custom_title.is_empty() {
+            custom_title
+        } else if !title.is_empty() {
+            title
+        } else if !last_prompt.is_empty() {
+            last_prompt
+        } else {
+            "未命名会话".into()
+        };
         Some(Session {
             id,
-            title: clip(&title, 160),
+            title: clip(&final_title, 160),
             workspace,
             provider: provider.into(),
             updated_at: updated,
             archived: false,
+            parent_id: None,
+            relation_kind: None,
+            project_id: None,
+            roots: Vec::new(),
+            summary_only: false,
             file,
         })
     }
-    fn scan_sessions(&self) -> Vec<Session> {
+    fn scan_sessions(&self) -> (Vec<Session>, Vec<ProjectInfo>) {
         let (codex, claude, gemini) = self.homes();
         let mut out = Vec::new();
+        let codex_threads = antigravity_db::read_codex_threads(&codex);
         for (dir, archived) in [
             (codex.join("sessions"), false),
             (codex.join("archived_sessions"), true),
         ] {
-            for p in Self::files(&dir, false) {
+            for p in Self::files(&dir, false).into_iter().chain(Self::files(&dir, true)) {
                 if let Some(mut s) = Self::session_from(p, "codex", None) {
                     s.archived = archived;
-                    out.push(s);
-                }
-            }
-            for p in Self::files(&dir, true) {
-                if let Some(mut s) = Self::session_from(p, "codex", None) {
-                    s.archived = archived;
+                    if let Some(t) = codex_threads.get(&s.id) {
+                        let best = if !t.name.trim().is_empty() {
+                            t.name.trim()
+                        } else if !t.title.trim().is_empty() {
+                            t.title.trim()
+                        } else {
+                            t.first_user_message.trim()
+                        };
+                        if !best.is_empty() && s.title == "未命名会话" {
+                            let cleaned = clean_title_text(best);
+                            if !cleaned.is_empty() {
+                                s.title = clip(&cleaned, 160);
+                            }
+                        }
+                        if s.workspace.is_empty() && !t.cwd.is_empty() {
+                            s.workspace = t.cwd.clone();
+                        }
+                        if !t.parent_id.is_empty() && t.parent_id != s.id {
+                            s.parent_id = Some(t.parent_id.clone());
+                            s.relation_kind = Some("side".into());
+                        }
+                        if t.updated_at_ms > 0 {
+                            s.updated_at = s.updated_at.max(t.updated_at_ms as u64);
+                        }
+                        if t.archived {
+                            s.archived = true;
+                        }
+                    }
                     out.push(s);
                 }
             }
         }
+        let mut claude_sessions = Vec::new();
+        let mut claude_ids = HashSet::new();
         for p in Self::files(&claude.join("projects"), false) {
-            if let Some(s) = Self::session_from(p, "claude", None) {
-                out.push(s);
+            // Detect `<project>/<parent-session-id>/subagents/<agent>.jsonl`
+            let parent_from_path = p
+                .parent()
+                .filter(|d| d.file_name().is_some_and(|n| n == "subagents"))
+                .and_then(|d| d.parent())
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .filter(|n| is_uuid(n));
+            if let Some(mut s) = Self::session_from(p, "claude", None) {
+                if let Some(pid) = parent_from_path {
+                    s.parent_id = Some(pid);
+                    s.relation_kind = Some("child".into());
+                }
+                claude_ids.insert(s.id.clone());
+                claude_sessions.push(s);
             }
         }
-        for (id, p) in Self::antigravity_files(&gemini) {
-            if let Some(s) = Self::session_from(p, "antigravity", Some(id)) {
-                out.push(s);
+        let (desktop_relations, desktop_titles) = Self::claude_desktop_meta(&claude_ids);
+        for s in &mut claude_sessions {
+            if s.parent_id.is_none() {
+                if let Some((pid, kind)) = desktop_relations.get(&s.id) {
+                    s.parent_id = Some(pid.clone());
+                    s.relation_kind = Some(kind.clone());
+                }
+            }
+            if s.title == "未命名会话" {
+                if let Some(t) = desktop_titles.get(&s.id) {
+                    s.title = clip(&t.replace(['\r', '\n'], " "), 160);
+                }
             }
         }
+        out.extend(claude_sessions);
+        let (ag_sessions, ag_projects) = Self::antigravity_sessions(&gemini);
+        out.extend(ag_sessions);
         out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         out.retain(|x| seen.insert(format!("{}:{}", x.provider, x.id)));
-        out
+        (out, ag_projects)
     }
-    fn sessions(&mut self, force_refresh: bool) -> &[Session] {
+    fn ensure_cache(&mut self, force_refresh: bool) -> (&[Session], &[ProjectInfo]) {
         let expired = self
             .cache
             .as_ref()
-            .map(|(t, _)| t.elapsed() >= CACHE_TTL)
+            .map(|(t, _, _)| t.elapsed() >= CACHE_TTL)
             .unwrap_or(true);
         if force_refresh || expired {
-            let list = self.scan_sessions();
-            self.cache = Some((Instant::now(), list));
+            let (list, projects) = self.scan_sessions();
+            self.cache = Some((Instant::now(), list, projects));
         }
-        &self.cache.as_ref().unwrap().1
+        let (_, list, projects) = self.cache.as_ref().unwrap();
+        (list, projects)
+    }
+    fn sessions(&mut self, force_refresh: bool) -> &[Session] {
+        self.ensure_cache(force_refresh).0
     }
     fn public(s: &Session) -> Value {
-        json!({"id":s.id,"title":s.title,"workspace":s.workspace,"updatedAt":s.updated_at,"archived":s.archived,"provider":s.provider})
+        let mut obj = json!({
+            "id": s.id,
+            "title": s.title,
+            "workspace": s.workspace,
+            "updatedAt": s.updated_at,
+            "archived": s.archived,
+            "provider": s.provider,
+        });
+        if let Some(pid) = &s.parent_id {
+            obj["parentId"] = json!(pid);
+        }
+        if let Some(kind) = &s.relation_kind {
+            obj["relationKind"] = json!(kind);
+        }
+        if let Some(pid) = &s.project_id {
+            obj["projectId"] = json!(pid);
+        }
+        if !s.roots.is_empty() {
+            obj["roots"] = json!(s.roots);
+        }
+        if s.summary_only {
+            obj["summaryOnly"] = json!(true);
+        }
+        obj
     }
-    fn provider(id: &str, all: &[Session]) -> Value {
+    fn provider(id: &str, all: &[Session], configured: &[ProjectInfo]) -> Value {
         let name = match id {
             "codex" => "Codex",
             "claude" => "Claude Code",
@@ -354,9 +799,18 @@ impl Service {
             .map(Self::public)
             .collect::<Vec<_>>();
         let mut projects: Vec<Value> = Vec::new();
+        if id == "antigravity" {
+            for p in configured {
+                projects.push(json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "roots": p.roots,
+                }));
+            }
+        }
         for s in &rows {
             let root = s["workspace"].as_str().unwrap_or("");
-            if !root.is_empty() && !projects.iter().any(|x| x["id"] == root) {
+            if !root.is_empty() && !projects.iter().any(|x| x["id"] == root || x["roots"].as_array().is_some_and(|a| a.iter().any(|r| r.as_str() == Some(root)))) {
                 projects.push(json!({
                     "id": root,
                     "name": Path::new(root).file_name().and_then(|x| x.to_str()).unwrap_or(root),
@@ -471,22 +925,40 @@ impl Service {
                 }
                 Ok(json!(self.settings.note_auto_sort))
             }
-            "note-pin" => Ok(json!({"enabled":false,"pendingOnly":false,"onePerNote":false})),
+            "note-pin" => {
+                if let Some(patch) = args.first().and_then(Value::as_object) {
+                    if let Some(v) = patch.get("enabled").and_then(Value::as_bool) {
+                        self.settings.note_pin.enabled = v;
+                    }
+                    if let Some(v) = patch.get("pendingOnly").and_then(Value::as_bool) {
+                        self.settings.note_pin.pending_only = v;
+                    }
+                    if let Some(v) = patch.get("onePerNote").and_then(Value::as_bool) {
+                        self.settings.note_pin.one_per_note = v;
+                    }
+                    self.save()?;
+                }
+                Ok(json!({
+                    "enabled": self.settings.note_pin.enabled,
+                    "pendingOnly": self.settings.note_pin.pending_only,
+                    "onePerNote": self.settings.note_pin.one_per_note,
+                }))
+            }
             "session-content-default" => Ok(json!(true)),
             "harness-list" => {
-                let all = self.sessions(true);
+                let (all, ag_projects) = self.ensure_cache(true);
                 Ok(json!({
                     "providers": [
-                        Self::provider("codex", all),
-                        Self::provider("claude", all),
-                        Self::provider("antigravity", all),
+                        Self::provider("codex", all, &[]),
+                        Self::provider("claude", all, &[]),
+                        Self::provider("antigravity", all, ag_projects),
                     ]
                 }))
             }
             "harness-recent" => {
                 let all = self.sessions(false);
                 Ok(json!({
-                    "sessions": all.iter().filter(|s| !s.archived).take(PAGE).map(Self::public).collect::<Vec<_>>(),
+                    "sessions": all.iter().filter(|s| s.provider == "codex" && !s.archived).take(PAGE).map(Self::public).collect::<Vec<_>>(),
                     "cursor": null
                 }))
             }
@@ -599,6 +1071,39 @@ fn extract_user_request(s: &str) -> &str {
     s
 }
 
+/// Remove XML-like system/metadata wrapper blocks so fallback session titles stay human-readable.
+fn clean_title_text(raw: &str) -> String {
+    let mut s = extract_user_request(raw).to_string();
+    for tag in [
+        "system-reminder",
+        "session-mentions",
+        "environment_context",
+        "local-command-stdout",
+        "local-command-stderr",
+        "local-command-caveat",
+        "command-name",
+        "command-args",
+        "command-message",
+    ] {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        while let Some(start) = s.find(&open) {
+            if let Some(rel_end) = s[start + open.len()..].find(&close) {
+                let end = start + open.len() + rel_end + close.len();
+                s.replace_range(start..end, " ");
+            } else {
+                s.truncate(start);
+                break;
+            }
+        }
+    }
+    let cleaned = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned.starts_with('<') && cleaned.len() > 24 {
+        return String::new();
+    }
+    cleaned
+}
+
 fn parse_timestamp_ms(s: &str) -> Option<u64> {
     if let Ok(ts) = s.parse::<u64>() {
         return Some(ts);
@@ -648,7 +1153,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.2");
+        println!("2.0.3");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
