@@ -39,6 +39,8 @@ struct Settings {
     list_view: String,
     #[serde(default = "default_true")]
     note_auto_sort: bool,
+    #[serde(default = "default_true")]
+    session_content_default: bool,
     #[serde(default)]
     note_pin: NotePin,
 }
@@ -48,6 +50,7 @@ impl Default for Settings {
             final_only: true,
             list_view: default_view(),
             note_auto_sort: true,
+            session_content_default: true,
             note_pin: NotePin::default(),
         }
     }
@@ -529,8 +532,13 @@ impl Service {
                 continue;
             };
             let payload = v.get("payload").unwrap_or(&v);
-            if provider == "codex" {
-                if let Some(x) = payload.get("id").and_then(Value::as_str) {
+            let row_type = v.get("type").and_then(Value::as_str).unwrap_or("");
+            if provider == "codex" && row_type == "session_meta" {
+                if let Some(x) = payload
+                    .get("id")
+                    .or_else(|| payload.get("session_id"))
+                    .and_then(Value::as_str)
+                {
                     if !x.is_empty() {
                         id = x.into();
                     }
@@ -944,7 +952,13 @@ impl Service {
                     "onePerNote": self.settings.note_pin.one_per_note,
                 }))
             }
-            "session-content-default" => Ok(json!(true)),
+            "session-content-default" => {
+                if let Some(v) = args.first().and_then(Value::as_bool) {
+                    self.settings.session_content_default = v;
+                    self.save()?;
+                }
+                Ok(json!(self.settings.session_content_default))
+            }
             "harness-list" => {
                 let (all, ag_projects) = self.ensure_cache(true);
                 Ok(json!({
@@ -1153,7 +1167,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.3");
+        println!("2.0.4");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
