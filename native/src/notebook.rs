@@ -1,0 +1,727 @@
+use crate::sha256::{base64_decode, base64_encode, sha256_hex};
+use harness_native_plugin::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+const LIMIT: usize = 1024 * 1024;
+const MAX_IMAGE: usize = 8 * LIMIT;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct NoteMeta {
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    announced: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct LinkEntry {
+    provider: String,
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    workspace: String,
+    owner: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct TaskItem {
+    start: usize,
+    pos: usize,
+    done: bool,
+    label: String,
+}
+
+fn is_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn valid_session(provider: &str, id: &str) -> bool {
+    matches!(provider, "codex" | "claude" | "antigravity")
+        && !id.is_empty()
+        && id.len() <= 512
+        && !id.bytes().any(|b| b < 0x20)
+}
+
+fn session_key(provider: &str, id: &str) -> Result<String> {
+    if !valid_session(provider, id) {
+        return Err("会话标识无效".into());
+    }
+    let encoded = serde_json::to_string(&[provider, id]).map_err(|e| e.to_string())?;
+    Ok(sha256_hex(encoded.as_bytes()))
+}
+
+fn identity_json(provider: &str, id: &str, title: &str, workspace: &str) -> Value {
+    json!({
+        "provider": provider,
+        "id": id,
+        "title": title,
+        "workspace": workspace,
+    })
+}
+
+fn extract_identity(v: &Value) -> Result<NoteMeta> {
+    let provider = v.get("provider").and_then(Value::as_str).unwrap_or("");
+    let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+    if !valid_session(provider, id) {
+        return Err("会话标识无效".into());
+    }
+    let title = v
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(300)
+        .collect();
+    let workspace = v
+        .get("workspace")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(1024)
+        .collect();
+    Ok(NoteMeta {
+        provider: provider.into(),
+        id: id.into(),
+        title,
+        workspace,
+        announced: None,
+        reviewed: None,
+    })
+}
+
+fn valid_image(bytes: &[u8], ext: &str) -> bool {
+    if bytes.len() > MAX_IMAGE {
+        return false;
+    }
+    match ext {
+        "png" => bytes.len() >= 8 && bytes[..8] == [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        "jpeg" => bytes.len() >= 3 && bytes[..3] == [0xff, 0xd8, 0xff],
+        "webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
+}
+
+fn read_text_opt(file: &Path, max: usize) -> Result<String> {
+    let meta = match fs::symlink_metadata(file) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !meta.is_file() {
+        return Err("不支持链接或异常的笔记路径".into());
+    }
+    if meta.len() as usize > max {
+        return Err("笔记或附件过大".into());
+    }
+    fs::read_to_string(file).map_err(|e| e.to_string())
+}
+
+fn atomic_bytes(file: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = file.parent().ok_or("笔记目录不可用")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let tmp = parent.join(format!(
+        ".{}.tmp-{}",
+        file.file_name().and_then(|x| x.to_str()).unwrap_or("note"),
+        std::process::id()
+    ));
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(&tmp, file) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+fn mtime_ms(file: &Path) -> u64 {
+    fs::metadata(file)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Extract GFM task list items outside fenced code blocks and blockquotes.
+/// Offsets use UTF-16 code units to match JavaScript/CodeMirror positions.
+fn parse_checklist(body: &str) -> Vec<TaskItem> {
+    let mut items = Vec::new();
+    let mut in_fence: Option<(char, usize)> = None;
+    let mut utf16_offset = 0usize;
+    for raw_line in body.split_inclusive('\n') {
+        let line_start = utf16_offset;
+        utf16_offset += raw_line.encode_utf16().count();
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let trimmed = line.trim_start_matches([' ', '\t']);
+
+        if let Some((fence_char, fence_len)) = in_fence {
+            let count = trimmed.bytes().take_while(|b| *b == fence_char as u8).count();
+            if count >= fence_len && trimmed[count..].trim().is_empty() {
+                in_fence = None;
+            }
+            continue;
+        }
+        if let Some(first) = trimmed.chars().next() {
+            if first == '`' || first == '~' {
+                let count = trimmed.bytes().take_while(|b| *b == first as u8).count();
+                if count >= 3 {
+                    in_fence = Some((first, count));
+                    continue;
+                }
+            }
+        }
+        // Skip blockquotes.
+        if trimmed.starts_with('>') {
+            continue;
+        }
+        if let Some((marker_start, done, label)) = parse_task_line(line) {
+            let start = line_start + line[..marker_start].encode_utf16().count();
+            let bracket_byte = marker_start + line[marker_start..].find('[').unwrap_or(0);
+            let pos = line_start + line[..bracket_byte].encode_utf16().count() + 1;
+            items.push(TaskItem {
+                start,
+                pos,
+                done,
+                label: label.trim().chars().take(240).collect(),
+            });
+        }
+    }
+    items
+}
+
+fn parse_task_line(line: &str) -> Option<(usize, bool, &str)> {
+    let indent = line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+    let rest = &line[indent..];
+    let after_bullet = if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ")
+    {
+        &rest[2..]
+    } else if rest.starts_with("-\t") || rest.starts_with("*\t") || rest.starts_with("+\t") {
+        &rest[2..]
+    } else {
+        let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        let after_digits = &rest[digits..];
+        if !(after_digits.starts_with(". ")
+            || after_digits.starts_with(") ")
+            || after_digits.starts_with(".\t")
+            || after_digits.starts_with(")\t"))
+        {
+            return None;
+        }
+        &after_digits[2..]
+    };
+    let trimmed = after_bullet.trim_start_matches([' ', '\t']);
+    if trimmed.len() < 3 {
+        return None;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes[0] != b'[' || bytes[2] != b']' {
+        return None;
+    }
+    let done = match bytes[1] {
+        b' ' => false,
+        b'x' | b'X' => true,
+        _ => return None,
+    };
+    let after_box = &trimmed[3..];
+    if !after_box.is_empty() && !after_box.starts_with([' ', '\t']) {
+        return None;
+    }
+    Some((indent, done, after_box.trim_start_matches([' ', '\t'])))
+}
+
+/// Toggle the task checkbox whose `[` + 1 is at UTF-16 offset `target_pos`.
+fn toggle_task(body: &str, target_pos: usize) -> Option<String> {
+    let mut utf16 = 0usize;
+    for (byte_idx, ch) in body.char_indices() {
+        if utf16 == target_pos {
+            let replacement = match ch {
+                ' ' => "x",
+                'x' | 'X' => " ",
+                _ => return None,
+            };
+            let mut next = String::with_capacity(body.len());
+            next.push_str(&body[..byte_idx]);
+            next.push_str(replacement);
+            next.push_str(&body[byte_idx + ch.len_utf8()..]);
+            return Some(next);
+        }
+        utf16 += ch.len_utf16();
+    }
+    None
+}
+
+pub struct Notebook {
+    root: PathBuf,
+}
+
+impl Notebook {
+    pub fn new(service_dir: &Path) -> Self {
+        Self {
+            root: service_dir.join("notes"),
+        }
+    }
+
+    fn load_links(&self) -> Result<(Vec<LinkEntry>, HashMap<String, LinkEntry>, HashMap<String, Vec<LinkEntry>>)> {
+        let text = read_text_opt(&self.root.join("links.json"), 4 * LIMIT)?;
+        let entries: Vec<LinkEntry> = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(&text).map_err(|e| e.to_string())?
+        };
+        let mut by_id = HashMap::new();
+        let mut by_owner: HashMap<String, Vec<LinkEntry>> = HashMap::new();
+        for entry in &entries {
+            let k = session_key(&entry.provider, &entry.id)?;
+            if by_id.contains_key(&k) || !is_hex64(&entry.owner) || k == entry.owner {
+                return Err("笔记关联数据无效，请检查备份".into());
+            }
+            by_id.insert(k, entry.clone());
+            by_owner.entry(entry.owner.clone()).or_default().push(entry.clone());
+        }
+        Ok((entries, by_id, by_owner))
+    }
+
+    fn members(
+        owner: &str,
+        meta: &NoteMeta,
+        by_id: &HashMap<String, LinkEntry>,
+        by_owner: &HashMap<String, Vec<LinkEntry>>,
+    ) -> Vec<Value> {
+        let mut out = Vec::new();
+        let orig_key = session_key(&meta.provider, &meta.id).ok();
+        if let Some(ref ok) = orig_key {
+            let orig_owner = by_id.get(ok).map(|e| e.owner.as_str()).unwrap_or(ok.as_str());
+            if orig_owner == owner {
+                out.push(identity_json(&meta.provider, &meta.id, &meta.title, &meta.workspace));
+            }
+        }
+        if let Some(list) = by_owner.get(owner) {
+            for e in list {
+                let ek = session_key(&e.provider, &e.id).ok();
+                if ek != orig_key {
+                    out.push(identity_json(&e.provider, &e.id, &e.title, &e.workspace));
+                }
+            }
+        }
+        out
+    }
+
+    fn load_note(&self, sub: &Path) -> Result<(String, NoteMeta, String, Vec<TaskItem>, bool)> {
+        let body = read_text_opt(&sub.join("note.md"), LIMIT)?;
+        let raw_meta = read_text_opt(&sub.join("session.json"), LIMIT)?;
+        let meta: NoteMeta = if raw_meta.trim().is_empty() {
+            NoteMeta::default()
+        } else {
+            serde_json::from_str(&raw_meta).unwrap_or_default()
+        };
+        let revision = sha256_hex(body.as_bytes());
+        let items = parse_checklist(&body);
+        let reviewed = meta.reviewed.as_deref() == Some(revision.as_str());
+        Ok((body, meta, revision, items, reviewed))
+    }
+
+    fn list(&self, query: &str) -> Result<Value> {
+        if !self.root.is_dir() {
+            return Ok(json!([]));
+        }
+        let term = query.trim().to_lowercase();
+        let (_, by_id, by_owner) = self.load_links()?;
+        let mut rows = Vec::new();
+        let Ok(rd) = fs::read_dir(&self.root) else {
+            return Ok(json!([]));
+        };
+        for entry in rd.flatten() {
+            let k = entry.file_name().to_string_lossy().to_string();
+            if !is_hex64(&k) {
+                continue;
+            }
+            if by_id.contains_key(&k) && !by_owner.contains_key(&k) {
+                continue;
+            }
+            let sub = entry.path();
+            if !sub.is_dir() {
+                continue;
+            }
+            let note_file = sub.join("note.md");
+            let note_len = fs::metadata(&note_file).map(|m| m.len()).unwrap_or(0);
+            if note_len == 0 && !by_owner.contains_key(&k) {
+                continue;
+            }
+            match self.load_note(&sub) {
+                Ok((body, meta, revision, items, _reviewed)) => {
+                    if meta.provider.is_empty() || meta.id.is_empty() {
+                        continue;
+                    }
+                    let sessions = Self::members(&k, &meta, &by_id, &by_owner);
+                    if body.trim().is_empty() && sessions.len() < 2 {
+                        continue;
+                    }
+                    if !term.is_empty() {
+                        let mut hay = body.to_lowercase();
+                        for s in &sessions {
+                            if let Some(t) = s.get("title").and_then(Value::as_str) {
+                                hay.push('\n');
+                                hay.push_str(&t.to_lowercase());
+                            }
+                            if let Some(w) = s.get("workspace").and_then(Value::as_str) {
+                                hay.push('\n');
+                                hay.push_str(&w.to_lowercase());
+                            }
+                        }
+                        if !hay.contains(&term) {
+                            continue;
+                        }
+                    }
+                    let updated = mtime_ms(&note_file).max(mtime_ms(&sub.join("session.json")));
+                    rows.push((
+                        updated,
+                        json!({
+                            "provider": meta.provider,
+                            "id": meta.id,
+                            "title": meta.title,
+                            "workspace": meta.workspace,
+                            "revision": revision,
+                            "items": items,
+                            "updated": updated,
+                            "noteId": k,
+                            "sessions": sessions,
+                        }),
+                    ));
+                }
+                Err(_) => rows.push((0, json!({"error": "有笔记无法读取，请检查笔记文件及其目录。"}))),
+            }
+        }
+        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        Ok(Value::Array(rows.into_iter().map(|(_, v)| v).collect()))
+    }
+
+    pub fn handle(&self, args: &[Value]) -> Result<Value> {
+        let action = args.first().and_then(Value::as_str).unwrap_or("");
+        let session = args.get(1).unwrap_or(&Value::Null);
+        let data = args.get(2).unwrap_or(&Value::Null);
+
+        if action == "list" {
+            let query = data.get("query").and_then(Value::as_str).unwrap_or("");
+            return self.list(query);
+        }
+
+        let ident = extract_identity(session)?;
+        let own_key = session_key(&ident.provider, &ident.id)?;
+        let (_, by_id, by_owner) = self.load_links()?;
+        let owner = by_id
+            .get(&own_key)
+            .map(|e| e.owner.clone())
+            .unwrap_or_else(|| own_key.clone());
+        if let Some(req_note_id) = data.get("noteId").and_then(Value::as_str) {
+            if !req_note_id.is_empty() && req_note_id != owner {
+                return Err("笔记关联已变化，请保留草稿并重新加载".into());
+            }
+        }
+        let sub = self.root.join(&owner);
+
+        match action {
+            "get" => {
+                let (body, meta, revision, items, reviewed) = self.load_note(&sub)?;
+                let effective = if meta.provider.is_empty() { ident } else { meta };
+                let sessions = Self::members(&owner, &effective, &by_id, &by_owner);
+                Ok(json!({
+                    "body": body,
+                    "meta": effective,
+                    "revision": revision,
+                    "items": items,
+                    "reviewed": reviewed,
+                    "noteId": owner,
+                    "sessions": sessions,
+                }))
+            }
+            "summary" => {
+                let (body, _meta, _rev, items, _reviewed) = self.load_note(&sub)?;
+                let todo_count = items.iter().filter(|t| !t.done).count();
+                Ok(json!({
+                    "hasNote": !body.trim().is_empty(),
+                    "todoCount": todo_count,
+                }))
+            }
+            "reminder" => {
+                let (body, meta, revision, items, reviewed) = self.load_note(&sub)?;
+                if body.trim().is_empty() {
+                    return Ok(Value::Null);
+                }
+                if !items.is_empty() {
+                    let count = items.iter().filter(|t| !t.done).count();
+                    return Ok(if count > 0 { json!({"count": count}) } else { Value::Null });
+                }
+                if reviewed || meta.announced.as_deref() == Some(revision.as_str()) {
+                    return Ok(Value::Null);
+                }
+                if data.get("includeOwner").and_then(Value::as_bool) == Some(true) {
+                    Ok(json!({"count": 0, "revision": revision, "noteId": owner}))
+                } else {
+                    Ok(json!({"count": 0, "revision": revision}))
+                }
+            }
+            "announced" => {
+                let (body, mut meta, revision, items, _reviewed) = self.load_note(&sub)?;
+                let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
+                if revision != req_rev || !items.is_empty() || body.trim().is_empty() {
+                    return Ok(Value::Null);
+                }
+                meta.announced = Some(revision);
+                if meta.provider.is_empty() {
+                    meta.provider = ident.provider;
+                    meta.id = ident.id;
+                    meta.title = ident.title;
+                    meta.workspace = ident.workspace;
+                }
+                atomic_bytes(
+                    &sub.join("session.json"),
+                    serde_json::to_string(&meta).map_err(|e| e.to_string())?.as_bytes(),
+                )?;
+                Ok(Value::Null)
+            }
+            "save" | "toggle" | "review" => {
+                fs::create_dir_all(&sub).map_err(|e| e.to_string())?;
+                let (cur_body, cur_meta, cur_rev, items, _reviewed) = self.load_note(&sub)?;
+                let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
+                if cur_rev != req_rev {
+                    return Err("笔记已在其他窗口修改，请保留草稿并重新加载".into());
+                }
+                let next_body = match action {
+                    "save" => data
+                        .get("body")
+                        .and_then(Value::as_str)
+                        .ok_or("笔记内容无效")?
+                        .to_string(),
+                    "toggle" => {
+                        let pos = data
+                            .get("pos")
+                            .and_then(Value::as_u64)
+                            .ok_or("待办已变化，请刷新")? as usize;
+                        if !items.iter().any(|t| t.pos == pos) {
+                            return Err("待办已变化，请刷新".into());
+                        }
+                        toggle_task(&cur_body, pos).ok_or("待办已变化，请刷新")?
+                    }
+                    _ => cur_body.clone(),
+                };
+                if next_body.len() > LIMIT {
+                    return Err("单篇笔记不能超过 1 MB".into());
+                }
+                let mut next_meta = if cur_meta.provider.is_empty() {
+                    ident.clone()
+                } else if session_key(&cur_meta.provider, &cur_meta.id).ok().as_deref()
+                    == Some(own_key.as_str())
+                {
+                    NoteMeta {
+                        provider: cur_meta.provider,
+                        id: cur_meta.id,
+                        title: if ident.title.is_empty() { cur_meta.title } else { ident.title },
+                        workspace: if ident.workspace.is_empty() { cur_meta.workspace } else { ident.workspace },
+                        announced: cur_meta.announced,
+                        reviewed: cur_meta.reviewed,
+                    }
+                } else {
+                    cur_meta
+                };
+                if action == "review" {
+                    next_meta.reviewed = Some(cur_rev.clone());
+                }
+                atomic_bytes(
+                    &sub.join("session.json"),
+                    serde_json::to_string(&next_meta).map_err(|e| e.to_string())?.as_bytes(),
+                )?;
+                if next_body != cur_body {
+                    atomic_bytes(&sub.join("note.md"), next_body.as_bytes())?;
+                }
+                let (body, meta, revision, items, reviewed) = self.load_note(&sub)?;
+                let sessions = Self::members(&owner, &meta, &by_id, &by_owner);
+                Ok(json!({
+                    "body": body,
+                    "meta": meta,
+                    "revision": revision,
+                    "items": items,
+                    "reviewed": reviewed,
+                    "noteId": owner,
+                    "sessions": sessions,
+                }))
+            }
+            "asset" => {
+                let src = data.get("src").and_then(Value::as_str).unwrap_or("");
+                let rest = src.strip_prefix("assets/").ok_or("附件路径无效")?;
+                let (name, ext) = rest.split_once('.').ok_or("附件路径无效")?;
+                if !is_hex64(name) || !matches!(ext, "png" | "jpeg" | "webp") {
+                    return Err("附件路径无效".into());
+                }
+                let file = sub.join("assets").join(format!("{name}.{ext}"));
+                let bytes = fs::read(&file).map_err(|_| "找不到对应附件")?;
+                if bytes.len() > MAX_IMAGE || sha256_hex(&bytes) != name || !valid_image(&bytes, ext) {
+                    return Err("图片校验失败".into());
+                }
+                Ok(json!(format!("data:image/{ext};base64,{}", base64_encode(&bytes))))
+            }
+            "image" => {
+                let ext = data.get("ext").and_then(Value::as_str).unwrap_or("");
+                let b64 = data.get("base64").and_then(Value::as_str).unwrap_or("");
+                if b64.len() > 12 * LIMIT {
+                    return Err("图片不能超过 8 MB".into());
+                }
+                let bytes = base64_decode(b64)?;
+                if !valid_image(&bytes, ext) {
+                    return Err("请使用 PNG、JPEG 或 WebP 图片，最大 8 MB".into());
+                }
+                let name = format!("{}.{}", sha256_hex(&bytes), ext);
+                let file = sub.join("assets").join(&name);
+                if !file.exists() {
+                    atomic_bytes(&file, &bytes)?;
+                }
+                Ok(json!(format!("assets/{name}")))
+            }
+            "link" | "unlink" => {
+                let other = extract_identity(data.get("other").unwrap_or(&Value::Null))?;
+                let other_key = session_key(&other.provider, &other.id)?;
+                let (entries, by_id, by_owner) = self.load_links()?;
+                let (cur_body, cur_meta, cur_rev, _, _) = self.load_note(&sub)?;
+                let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
+                if cur_rev != req_rev {
+                    return Err("笔记已变化，请重新加载".into());
+                }
+                let orig = if cur_meta.provider.is_empty() { ident.clone() } else { cur_meta };
+                let before = Self::members(&owner, &orig, &by_id, &by_owner);
+                if action == "unlink" {
+                    let exists = before.iter().any(|m| {
+                        let p = m.get("provider").and_then(Value::as_str).unwrap_or("");
+                        let i = m.get("id").and_then(Value::as_str).unwrap_or("");
+                        session_key(p, i).ok().as_deref() == Some(other_key.as_str())
+                    });
+                    if before.len() < 2 || !exists {
+                        return Err("会话关联已变化，请重新加载".into());
+                    }
+                    let mut next: Vec<LinkEntry> = entries
+                        .into_iter()
+                        .filter(|e| session_key(&e.provider, &e.id).ok().as_deref() != Some(other_key.as_str()))
+                        .collect();
+                    let detached = sha256_hex(format!("{other_key}:{}", std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()).as_bytes());
+                    let detached_sub = self.root.join(&detached);
+                    atomic_bytes(
+                        &detached_sub.join("session.json"),
+                        serde_json::to_string(&other).map_err(|e| e.to_string())?.as_bytes(),
+                    )?;
+                    next.push(LinkEntry {
+                        provider: other.provider,
+                        id: other.id,
+                        title: other.title,
+                        workspace: other.workspace,
+                        owner: detached,
+                    });
+                    atomic_bytes(
+                        &self.root.join("links.json"),
+                        serde_json::to_string(&next).map_err(|e| e.to_string())?.as_bytes(),
+                    )?;
+                    return Ok(Value::Null);
+                }
+                // link
+                let target_owner = by_id
+                    .get(&other_key)
+                    .map(|e| e.owner.clone())
+                    .unwrap_or_else(|| other_key.clone());
+                if target_owner == owner {
+                    return Ok(Value::Null);
+                }
+                let target_sub = self.root.join(&target_owner);
+                let (other_body, other_meta, _, _, _) = self.load_note(&target_sub)?;
+                if !cur_body.is_empty() && !other_body.is_empty() {
+                    return Err("两个会话都有独立笔记，请先把内容整理到一份并清空另一份；旧版摘录请从原会话重新摘录".into());
+                }
+                let keep_other = !other_body.is_empty();
+                let keep_owner = if keep_other { target_owner.clone() } else { owner.clone() };
+                let other_orig = if other_meta.provider.is_empty() { other.clone() } else { other_meta };
+                let moved_val = if keep_other {
+                    before
+                } else {
+                    Self::members(&target_owner, &other_orig, &by_id, &by_owner)
+                };
+                let mut moved_keys = HashSet::new();
+                let mut moved_entries = Vec::new();
+                for m in moved_val {
+                    if let Ok(im) = extract_identity(&m) {
+                        if let Ok(mk) = session_key(&im.provider, &im.id) {
+                            moved_keys.insert(mk);
+                            moved_entries.push(im);
+                        }
+                    }
+                }
+                let mut next: Vec<LinkEntry> = entries
+                    .into_iter()
+                    .filter(|e| !moved_keys.contains(&session_key(&e.provider, &e.id).unwrap_or_default()))
+                    .collect();
+                for m in moved_entries {
+                    let mk = session_key(&m.provider, &m.id)?;
+                    if mk != keep_owner {
+                        next.push(LinkEntry {
+                            provider: m.provider,
+                            id: m.id,
+                            title: m.title,
+                            workspace: m.workspace,
+                            owner: keep_owner.clone(),
+                        });
+                    }
+                }
+                atomic_bytes(
+                    &self.root.join("links.json"),
+                    serde_json::to_string(&next).map_err(|e| e.to_string())?.as_bytes(),
+                )?;
+                Ok(Value::Null)
+            }
+            _ => Err("笔记操作无效".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sha256_matches_existing_note_key() {
+        let k = session_key("codex", "01a26390-df2d-7783-8f67-97f9d7358a51").unwrap();
+        assert_eq!(k, "2efdb3882c1ec4825987aab2537dc1ffaf2b3c99cc9c2df000469d1fa71c2685");
+    }
+
+    #[test]
+    fn checklist_and_toggle_utf16() {
+        let body = "# 中文\n- [ ] 待办一\n- [x] 完成\n```\n- [ ] 代码块\n```\n> - [ ] 引用\n";
+        let items = parse_checklist(body);
+        assert_eq!(items.len(), 2);
+        assert!(!items[0].done);
+        assert_eq!(items[0].label, "待办一");
+        assert!(items[1].done);
+        let toggled = toggle_task(body, items[0].pos).unwrap();
+        let after = parse_checklist(&toggled);
+        assert!(after[0].done);
+    }
+
+    #[test]
+    fn base64_roundtrip() {
+        let data = b"harness-sessions-image-bytes";
+        let enc = base64_encode(data);
+        assert_eq!(base64_decode(&enc).unwrap(), data);
+    }
+}
