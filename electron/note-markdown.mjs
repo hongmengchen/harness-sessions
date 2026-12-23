@@ -84,11 +84,23 @@ export function taskGroups(body) {
 
 // Blank lines and ordinary list items define independent task blocks, even
 // when Markdown considers them part of one loose list.
+const BLOCK_SETTING_RE = /^[ \t]*<!-- harness-sessions:(?:task-sort=(on|off))?(?:[ \t]*task-collapse=(on|off))? -->[ \t]*\r?\n$/
 function blockSetting(body,start){
   if(!start)return null
   const from=body.lastIndexOf('\n',start-2)+1
-  const match=/^[ \t]*<!-- harness-sessions:task-sort=(on|off) -->[ \t]*\r?\n$/.exec(body.slice(from,start))
-  return match?{from,to:start,mode:match[1]}:null
+  const match=BLOCK_SETTING_RE.exec(body.slice(from,start))
+  if(!match||(!match[1]&&!match[2]))return null
+  return {from,to:start,mode:match[1]||'inherit',collapseDone:match[2]==='on'}
+}
+function formatBlockSetting(indent,newline,mode,collapseDone){
+  const parts=[]
+  if(mode==='on'||mode==='off')parts.push('task-sort='+mode)
+  if(collapseDone)parts.push('task-collapse=on')
+  return parts.length?indent+'<!-- harness-sessions:'+parts.join(' ')+' -->'+newline:''
+}
+export function isBlockRowFullyDone(body,row){
+  if(!row?.checked)return false
+  return !checklist(body).some(item=>item.start>=row.start&&item.start<row.end&&!item.done)
 }
 export function taskBlocks(body) {
   const blocks=[]
@@ -97,7 +109,7 @@ export function taskBlocks(body) {
     const flush=()=>{
       if(rows.length){
         const setting=blockSetting(body,rows[0].start)
-        blocks.push({group,rows,start:rows[0].start,end:rows.at(-1).end,mode:setting?.mode||'inherit',setting})
+        blocks.push({group,rows,start:rows[0].start,end:rows.at(-1).end,mode:setting?.mode||'inherit',collapseDone:!!setting?.collapseDone,setting})
       }
       rows=[]
     }
@@ -125,20 +137,29 @@ function taskShape(body){
 
 // Store the override as a portable Markdown comment immediately before the
 // block. Verify the task hierarchy and contents after parsing the change.
-export function setBlockSort(body,marker,mode){
-  if(!['inherit','on','off'].includes(mode))return null
+function updateBlockSetting(body,marker,nextMode,nextCollapse){
   const block=taskBlocks(body).find(b=>b.rows.some(row=>row.marker===marker))
-  if(!block||block.mode===mode)return null
+  if(!block)return null
+  const mode=nextMode??block.mode
+  const collapseDone=nextCollapse??block.collapseDone
+  if(block.mode===mode&&block.collapseDone===collapseDone)return null
   const from=block.setting?.from??block.start,to=block.setting?.to??block.start
   const indent=body.slice(block.rows[0].start,block.rows[0].at)
   const newline=body.includes('\r\n')?'\r\n':'\n'
-  const insert=mode==='inherit'?'':indent+'<!-- harness-sessions:task-sort='+mode+' -->'+newline
+  const insert=formatBlockSetting(indent,newline,mode,collapseDone)
   const next=body.slice(0,from)+insert+body.slice(to)
   if(taskShape(body)!==taskShape(next))return null
   const expectedMarker=block.rows[0].marker+insert.length-(to-from)
   const updated=taskBlocks(next).find(b=>b.rows[0].marker===expectedMarker)
-  if(!updated||updated.mode!==mode||updated.rows.length!==block.rows.length)return null
-  return {from,to,insert,body:next,marker:expectedMarker,mode}
+  if(!updated||updated.mode!==mode||updated.collapseDone!==collapseDone||updated.rows.length!==block.rows.length)return null
+  return {from,to,insert,body:next,marker:expectedMarker,mode,collapseDone}
+}
+export function setBlockSort(body,marker,mode){
+  if(!['inherit','on','off'].includes(mode))return null
+  return updateBlockSetting(body,marker,mode,undefined)
+}
+export function setBlockCollapse(body,marker,collapseDone){
+  return updateBlockSetting(body,marker,undefined,!!collapseDone)
 }
 
 // Reparse the replacement and compare item subtrees so moving a task cannot

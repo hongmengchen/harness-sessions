@@ -1,7 +1,7 @@
 import React, {useLayoutEffect, useRef} from 'react'
 import {getSavedImageWidth,saveImageWidth} from './note-image-menu.jsx'
-import {Compartment, EditorState, Prec, Transaction} from '@codemirror/state'
-import {Decoration, EditorView, keymap, placeholder, WidgetType} from '@codemirror/view'
+import {Compartment, EditorState, Prec, RangeSetBuilder, Transaction} from '@codemirror/state'
+import {Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType} from '@codemirror/view'
 import {defaultKeymap, history, historyKeymap, isolateHistory} from '@codemirror/commands'
 import {markdown, markdownKeymap, markdownLanguage} from '@codemirror/lang-markdown'
 import {editorBaseTheme, markdownDecorationsPlugin, nodeRulesFacet, raw} from '@latentic/live-markdown-core/codemirror/core/index'
@@ -19,7 +19,7 @@ import {tableV2Interaction} from '@latentic/live-markdown-core/codemirror/tablev
 import {tableV2Sync} from '@latentic/live-markdown-core/codemirror/tablev2/tableV2Sync'
 import {highlightExtension} from '@latentic/live-markdown-core/codemirror/extensions/highlightExtension'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
-import {setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
+import {isBlockRowFullyDone,setBlockCollapse,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {captureTaskMotion} from './note-motion.js'
 
 const localAsset=/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/
@@ -32,9 +32,49 @@ function sortable(state,marker){
 }
 function blockAt(state,marker){
   let blocks=blockCache.get(state.doc)
-  if(!blocks){blocks=new Map(taskBlocks(state.doc.toString()).flatMap(block=>block.rows.map((row,index)=>[row.marker,{block,id:block.rows[0].marker,first:index===0,last:index===block.rows.length-1}])));blockCache.set(state.doc,blocks)}
+  if(!blocks){
+    const docText=state.doc.toString()
+    blocks=new Map(taskBlocks(docText).flatMap(block=>{
+      const collapsedCount=block.collapseDone?block.rows.filter(row=>isBlockRowFullyDone(docText,row)).length:0
+      return block.rows.map((row,index)=>[row.marker,{block,id:block.rows[0].marker,first:index===0,last:index===block.rows.length-1,collapsedCount}])
+    }))
+    blockCache.set(state.doc,blocks)
+  }
   return blocks.get(marker)
 }
+
+function buildCollapsedDecorations(state){
+  const builder=new RangeSetBuilder()
+  const docText=state.doc.toString()
+  const starts=[]
+  for(const block of taskBlocks(docText)){
+    if(!block.collapseDone)continue
+    // Never hide the first row of a block because it hosts the block settings control.
+    const visibleAnchor=block.rows.find(row=>!isBlockRowFullyDone(docText,row))
+    for(const row of block.rows){
+      if(!isBlockRowFullyDone(docText,row))continue
+      if(!visibleAnchor&&row===block.rows[0])continue
+      const firstLine=state.doc.lineAt(row.start).number
+      const lastLine=state.doc.lineAt(Math.max(row.start,row.end-1)).number
+      for(let ln=firstLine;ln<=lastLine;ln++){
+        starts.push(state.doc.line(ln).from)
+      }
+    }
+  }
+  starts.sort((a,b)=>a-b)
+  let prev=-1
+  for(const from of starts){
+    if(from===prev)continue
+    prev=from
+    builder.add(from,from,Decoration.line({class:'cm-task-collapsed'}))
+  }
+  return builder.finish()
+}
+
+const collapseDonePlugin=ViewPlugin.fromClass(class{
+  constructor(view){this.decorations=buildCollapsedDecorations(view.state)}
+  update(update){if(update.docChanged)this.decorations=buildCollapsedDecorations(update.state)}
+},{decorations:v=>v.decorations})
 
 class NoteImage extends WidgetType {
   constructor(src,alt,load,isReadOnly){super();this.src=src;this.alt=alt;this.load=load;this.isReadOnly=isReadOnly}
@@ -92,7 +132,7 @@ class NoteImage extends WidgetType {
 
 class NoteTask extends WidgetType {
   constructor(from,checked,label,canSort,autoSort,block,isReadOnly){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort;this.block=block;this.isReadOnly=isReadOnly}
-  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block?.block.mode===this.block?.block.mode&&other.block?.id===this.block?.id&&other.block?.first===this.block?.first&&other.block?.last===this.block?.last}
+  eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block?.block.mode===this.block?.block.mode&&other.block?.block.collapseDone===this.block?.block.collapseDone&&other.block?.collapsedCount===this.block?.collapsedCount&&other.block?.id===this.block?.id&&other.block?.first===this.block?.first&&other.block?.last===this.block?.last}
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
     if(this.block){wrapper.dataset.noteBlockGroup=String(this.block.id);wrapper.dataset.noteBlockFirst=String(this.block.first);wrapper.dataset.noteBlockLast=String(this.block.last)}
@@ -106,7 +146,10 @@ class NoteTask extends WidgetType {
     }
     if(this.block?.first){
       const mode=this.block.block.mode
-      const control=document.createElement('span');control.className='note-block-mode'+(mode==='inherit'?'':' customized');control.dataset.noteBlock=String(this.from)
+      const collapsed=!!this.block.block.collapseDone
+      const count=this.block.collapsedCount||0
+      const bar=document.createElement('span');bar.className='note-block-controls';bar.dataset.noteBlock=String(this.from)
+      const control=document.createElement('span');control.className='note-block-mode'+(mode==='inherit'?'':' customized')
       control.title='待办块自动排序：'+(mode==='inherit'?'跟随全局':mode==='on'?'开启':'关闭')
       control.innerHTML='<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span></span>'
       control.lastElementChild.textContent=mode==='inherit'?'跟随全局':mode==='on'?'开启':'关闭'
@@ -124,7 +167,22 @@ class NoteTask extends WidgetType {
         view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},userEvent:'input.format.task',annotations:isolateHistory.of('full')})
         requestAnimationFrame(()=>view.dom.querySelector('[data-note-block="'+result.marker+'"] select')?.focus({preventScroll:true}))
       })
-      control.append(select);wrapper.append(control)
+      control.append(select)
+      const collapseBtn=document.createElement('button')
+      collapseBtn.type='button';collapseBtn.className='note-block-collapse'+(collapsed?' active':'')
+      collapseBtn.setAttribute('aria-pressed',String(collapsed))
+      collapseBtn.title=collapsed?'点击展开已完成待办（父子均完成才收起）':'收起已完成待办（父子均完成才收起）'
+      collapseBtn.textContent=collapsed?(count>0?`已收起 ${count}`:'收起已开'):'收起已完成'
+      collapseBtn.addEventListener('mousedown',event=>event.stopPropagation())
+      collapseBtn.addEventListener('click',event=>{
+        event.stopPropagation()
+        if(this.isReadOnly())return
+        const result=setBlockCollapse(view.state.doc.toString(),this.from,!collapsed)
+        if(!result)return
+        view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},userEvent:'input.format.task',annotations:isolateHistory.of('full')})
+        requestAnimationFrame(()=>view.dom.querySelector('[data-note-block="'+result.marker+'"] .note-block-collapse')?.focus({preventScroll:true}))
+      })
+      bar.append(collapseBtn,control);wrapper.append(bar)
     }
     const input=document.createElement('input')
     input.type='checkbox';input.className='cm-task-checkbox';input.checked=this.checked
@@ -166,11 +224,12 @@ function liveExtensions(load,table,autoSort,isReadOnly){
     cursorModelKeymap,deleteNormalizerKeymap,groupDeleteKeymap,selectionSync,formatCommandsKeymap,blockCommandsKeymap,
     editorBaseTheme,
     markdownDecorationsPlugin,
+    collapseDonePlugin,
     ...modules.extensions,
     nodeRulesFacet.of({
       // Match the existing reader's treatment of HTML and local-only images.
       HTMLBlock:raw('HTML source'), HTMLTag:raw('HTML source'),
-      CommentBlock:ctx=>/^<!-- harness-sessions:task-sort=(on|off) -->$/.test(ctx.state.sliceDoc(ctx.from,ctx.to).trim())?{paint:'hide'}:{paint:'none'},
+      CommentBlock:ctx=>/^<!-- harness-sessions:(?:task-sort=(?:on|off))?(?:[ \t]*task-collapse=(?:on|off))? -->$/.test(ctx.state.sliceDoc(ctx.from,ctx.to).trim())?{paint:'hide'}:{paint:'none'},
       TaskMarker:ctx=>{
         for(let node=ctx.node.parent;node;node=node.parent)
           if(node.name==='Blockquote'||node.name==='FencedCode'||node.name==='CodeBlock')return {paint:'none'}
