@@ -1,4 +1,5 @@
 import React, {useLayoutEffect, useRef} from 'react'
+import {getSavedImageWidth,saveImageWidth} from './note-image-menu.jsx'
 import {Compartment, EditorState, Prec, Transaction} from '@codemirror/state'
 import {Decoration, EditorView, keymap, placeholder, WidgetType} from '@codemirror/view'
 import {defaultKeymap, history, historyKeymap, isolateHistory} from '@codemirror/commands'
@@ -40,17 +41,44 @@ class NoteImage extends WidgetType {
   eq(other){return other.src===this.src && other.alt===this.alt}
   toDOM(view){
     const container=document.createElement('span')
-    container.className='cm-note-image'
+    container.className='cm-note-image note-image-frame'
     if(!localAsset.test(this.src)){
       container.textContent=`〔${this.alt||'图片'} · 仅显示本笔记附件〕`
       return container
     }
+    const saved=getSavedImageWidth(this.src)
+    if(saved)container.style.width=saved+'px'
     const img=document.createElement('img')
     img.alt=this.alt||'截图'
     img.dataset.noteImage=this.src
     img.tabIndex=0
-    img.title='右键复制图片'
-    container.append(img)
+    img.title='右键查看大图或复制图片，拖拽右下角等比例缩放'
+    const handle=document.createElement('span')
+    handle.className='note-image-resize-handle'
+    handle.title='拖拽等比例缩放'
+    handle.setAttribute('aria-label','等比例缩放图片')
+    handle.addEventListener('pointerdown',event=>{
+      event.preventDefault();event.stopPropagation()
+      const startX=event.clientX
+      const startW=container.getBoundingClientRect().width
+      const maxW=Math.max(200,(container.closest('.cm-content')?.clientWidth||innerWidth)-4)
+      let latestW=startW
+      container.dataset.resizing='true'
+      const onMove=e=>{
+        latestW=Math.max(80,Math.min(maxW,Math.round(startW+(e.clientX-startX))))
+        container.style.width=latestW+'px'
+      }
+      const onUp=()=>{
+        delete container.dataset.resizing
+        saveImageWidth(this.src,latestW)
+        view.requestMeasure()
+        window.removeEventListener('pointermove',onMove)
+        window.removeEventListener('pointerup',onUp)
+      }
+      window.addEventListener('pointermove',onMove)
+      window.addEventListener('pointerup',onUp)
+    })
+    container.append(img,handle)
     this.load(this.src).then(url=>{
       if(!container.isConnected || !/^data:image\/(png|jpeg|webp);base64,/.test(url))return
       img.onload=()=>view.requestMeasure()

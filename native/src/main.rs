@@ -137,6 +137,22 @@ impl Service {
     fn save(&self) -> Result<()> {
         atomic_write(&self.dir.join("settings.json"), &self.settings)
     }
+    fn log(&self, line: &str) {
+        use std::io::Write;
+        let path = self.dir.join("debug.log");
+        if let Ok(meta) = fs::metadata(&path) {
+            if meta.len() > 2 * 1024 * 1024 {
+                let _ = fs::rename(&path, self.dir.join("debug.log.1"));
+            }
+        }
+        let ts = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "[{ts}] {line}");
+        }
+    }
     fn homes(&self) -> (PathBuf, PathBuf, PathBuf) {
         let home = env::var_os("USERPROFILE")
             .or_else(|| env::var_os("HOME"))
@@ -1195,7 +1211,19 @@ impl Service {
 
 impl Handler for Service {
     fn call(&mut self, m: &str, a: &[Value]) -> Result<Value> {
-        self.handle(m, a)
+        let res = self.handle(m, a);
+        match &res {
+            Err(e) => self.log(&format!("ERR {m}: {e}")),
+            Ok(_) if matches!(m, "hidden-sessions" | "note-pin" | "session-content-default" | "note-auto-sort" | "harness-list") => {
+                let summary = match a.first() {
+                    Some(v) => v.to_string(),
+                    None => String::new(),
+                };
+                self.log(&format!("OK {m} {summary}"));
+            }
+            _ => {}
+        }
+        res
     }
 }
 
@@ -1408,7 +1436,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.7");
+        println!("2.0.8");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {

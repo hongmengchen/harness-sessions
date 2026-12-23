@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "protocol": 2,
   "engines": {
     "harnessDesk": "^2.0.0"
@@ -29,6 +29,7 @@
     "list-view",
     "note-auto-sort",
     "note-pin",
+    "hidden-sessions",
     "session-content-default",
     "harness-list",
     "harness-overview",
@@ -71,6 +72,7 @@
       "list-view",
       "note-auto-sort",
       "note-pin",
+    "hidden-sessions",
       "session-content-default",
       "harness-change",
       "codex-hooks",

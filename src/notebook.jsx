@@ -6,7 +6,7 @@ import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electro
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
 import {browserSourceOffset,noteTextPositions} from './note-caret.js'
-import {useNoteImageMenu} from './note-image-menu.jsx'
+import {useNoteImageMenu,getSavedImageWidth,saveImageWidth} from './note-image-menu.jsx'
 import {ipcMessage as reason} from './api.js'
 import {notebookError,notebookRows} from './notebook-data.mjs'
 import './notebook.css'
@@ -107,15 +107,42 @@ export function NoteResults({rows,open,toggle,todo,logo}){
 
 function Picture({session,src,alt,assetScope}){
   const [loaded,set]=useState(null)
+  const [width,setWidth]=useState(()=>getSavedImageWidth(src))
+  const frame=useRef(null)
   const valid=typeof src==='string'&&/^assets\/[a-f0-9]{64}\.(png|jpeg|webp)$/.test(src)
   const current=loaded?.key===assetScope&&loaded?.src===src?loaded:null
+  useEffect(()=>{setWidth(getSavedImageWidth(src))},[src])
   useEffect(()=>{
     let live=true
     if(valid)call('asset',session,{src}).then(url=>{if(live)set({key:assetScope,src,url})})
       .catch(()=>{if(live)set({key:assetScope,src,error:true})})
     return ()=>{live=false}
   },[src,assetScope])
-  if(current?.url)return <img src={current.url} alt={alt||'截图'} data-note-image={src} tabIndex={0} title="右键复制图片"/>
+  function startResize(event){
+    event.preventDefault();event.stopPropagation()
+    const el=frame.current;if(!el)return
+    const startX=event.clientX
+    const startW=el.getBoundingClientRect().width
+    const maxW=Math.max(200,(el.parentElement?.clientWidth||innerWidth)-4)
+    let latestW=startW
+    el.dataset.resizing='true'
+    const onMove=e=>{
+      latestW=Math.max(80,Math.min(maxW,Math.round(startW+(e.clientX-startX))))
+      setWidth(latestW)
+    }
+    const onUp=()=>{
+      delete el.dataset.resizing
+      saveImageWidth(src,latestW)
+      window.removeEventListener('pointermove',onMove)
+      window.removeEventListener('pointerup',onUp)
+    }
+    window.addEventListener('pointermove',onMove)
+    window.addEventListener('pointerup',onUp)
+  }
+  if(current?.url)return <span ref={frame} className="note-image-frame" style={width?{width:width+'px'}:undefined}>
+    <img src={current.url} alt={alt||'截图'} data-note-image={src} tabIndex={0} title="右键查看大图或复制图片，拖拽右下角等比例缩放"/>
+    <span className="note-image-resize-handle" role="separator" aria-label="等比例缩放图片" title="拖拽等比例缩放" onPointerDown={startResize}/>
+  </span>
   if(valid&&!current?.error)return <span className="note-image-loading">图片加载中…</span>
   return <span>〔{alt||'图片'} · {valid?'附件不可用':'仅显示本笔记附件'}〕</span>
 }
