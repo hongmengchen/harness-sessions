@@ -43,6 +43,8 @@ struct Settings {
     session_content_default: bool,
     #[serde(default)]
     note_pin: NotePin,
+    #[serde(default)]
+    hidden_sessions: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -52,6 +54,7 @@ impl Default for Settings {
             note_auto_sort: true,
             session_content_default: true,
             note_pin: NotePin::default(),
+            hidden_sessions: Vec::new(),
         }
     }
 }
@@ -271,8 +274,6 @@ impl Service {
                     r.step_count > 0
                         || !r.title.trim().is_empty()
                         || !r.preview.trim().is_empty()
-                        || !r.project_id.is_empty()
-                        || !r.parent_conversation_id.is_empty()
                 });
                 if parsed.is_none() && !has_summary_data {
                     continue;
@@ -985,6 +986,32 @@ impl Service {
                     "onePerNote": self.settings.note_pin.one_per_note,
                 }))
             }
+            "hidden-sessions" => {
+                if let (Some(action), Some(key)) = (
+                    args.first().and_then(Value::as_str),
+                    args.get(1).and_then(Value::as_str),
+                ) {
+                    if !key.is_empty() {
+                        match action {
+                            "hide" => {
+                                if !self.settings.hidden_sessions.iter().any(|k| k == key) {
+                                    self.settings.hidden_sessions.push(key.to_string());
+                                    self.save()?;
+                                }
+                            }
+                            "unhide" => {
+                                let prev = self.settings.hidden_sessions.len();
+                                self.settings.hidden_sessions.retain(|k| k != key);
+                                if self.settings.hidden_sessions.len() != prev {
+                                    self.save()?;
+                                }
+                            }
+                            _ => return Err("未知的隐藏操作".into()),
+                        }
+                    }
+                }
+                Ok(json!(self.settings.hidden_sessions))
+            }
             "session-content-default" => {
                 if let Some(v) = args.first().and_then(Value::as_bool) {
                     self.settings.session_content_default = v;
@@ -1344,7 +1371,11 @@ fn parse_timestamp_ms(s: &str) -> Option<u64> {
     let mm: i64 = s[14..16].parse().ok()?;
     let ss: i64 = s[17..19].parse().ok()?;
     let days = days_from_civil(y, m, d);
-    Some(((days * 86_400 + hh * 3_600 + mm * 60 + ss) as u64).saturating_mul(1000))
+    let secs = days.saturating_mul(86_400) + hh * 3_600 + mm * 60 + ss;
+    if secs <= 0 {
+        return None;
+    }
+    Some((secs as u64).saturating_mul(1000))
 }
 
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
@@ -1377,7 +1408,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.6");
+        println!("2.0.7");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {

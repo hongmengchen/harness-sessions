@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
-import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, BarChart3, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
+import { CirclePause, Archive, ArchiveRestore, Eye, EyeOff, Trash2, Clock3, Folders, BarChart3, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
 import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, isSessionDragEvent, setSessionDrag, useNotebooks } from './notebook.jsx'
 import { pinnedNoteSessions } from './note-pins.mjs'
 import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
@@ -242,7 +242,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   useEffect(()=>{if(sourceRequest?.key===session.key){jump(sourceRequest.href);clearSourceRequest(sourceRequest)}},[sourceRequest])
   const details=<><dt>来源</dt><dd>{session.providerName}</dd>
     <dt>状态</dt><dd>{liveLabels[observed?.live]||'未知'}</dd>
-    {session.updatedAt>0&&<><dt>最近更新</dt><dd>{dateFormat.format(session.updatedAt)}</dd></>}
+    {Number.isFinite(session.updatedAt)&&session.updatedAt>0&&session.updatedAt<=8640000000000000&&<><dt>最近更新</dt><dd>{dateFormat.format(session.updatedAt)}</dd></>}
     {ref&&<><dt>{worktreeLabel}</dt><dd><CopyRef value={ref}/></dd></>}
 
             <dt>会话 ID</dt><dd><CopyRef value={session.id}/></dd>
@@ -317,7 +317,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
   </div>
 }
 
-function SessionTree({ session, childrenById, selected, selectSession, project }) {
+function SessionTree({ session, childrenById, selected, selectSession, project, onContextMenu }) {
   const children = childrenById.get(session.key) || []
   const [open, setOpen] = useState(true)
   useEffect(()=>{if(children.some(child=>child.key===selected?.key))setOpen(true)},[selected?.key])
@@ -325,14 +325,14 @@ function SessionTree({ session, childrenById, selected, selectSession, project }
     <div className="session-tree-line">
       {children.length > 0 && <button className="session-tree-toggle" aria-label={(open ? '折叠' : '展开')+'关联会话：'+session.title}
         aria-expanded={open} onClick={() => setOpen(!open)}>{open ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}</button>}
-      <SessionRow session={session} selected={selected} selectSession={selectSession} project={project}/>
+      <SessionRow session={session} selected={selected} selectSession={selectSession} project={project} onContextMenu={onContextMenu}/>
     </div>
     {open && children.length > 0 && <div className="session-children" aria-label="关联会话">{children.map(child =>
-      <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession}/>)}</div>}
+      <SessionTree key={child.key} session={child} childrenById={childrenById} selected={selected} selectSession={selectSession} onContextMenu={onContextMenu}/>)}</div>}
   </div>
 }
 
-function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
+function SessionGroup({ group, expanded, selected, selectSession, toggle, onContextMenu }) {
   const [limit, setLimit] = useState(5)
   const tree = useMemo(()=>expanded ? sideTree(group.sessions) : null,[expanded,group.sessions])
   const selectedKey = tree?.rootKeys.get(selected?.key)
@@ -343,13 +343,13 @@ function SessionGroup({ group, expanded, selected, selectSession, toggle }) {
       {expanded ? <FolderOpen size={16}/> : <Folder size={16}/>}
       <strong>{group.name}</strong><small>{group.sessions.length}</small>
     </button>
-    {expanded && (tree.roots.length ? tree.roots.slice(0, visible).map(session => <SessionTree key={session.key} session={session} childrenById={tree.children} selected={selected} selectSession={selectSession}/>) : <p className="session-group-empty">暂无本地会话</p>)}
+    {expanded && (tree.roots.length ? tree.roots.slice(0, visible).map(session => <SessionTree key={session.key} session={session} childrenById={tree.children} selected={selected} selectSession={selectSession} onContextMenu={onContextMenu}/>) : <p className="session-group-empty">暂无本地会话</p>)}
     {expanded && tree.roots.length > visible && <button className="session-expand" onClick={() => setLimit(visible + 25)}>展开更多 · 还有 {tree.roots.length - visible} 条</button>}
   </div>
 }
 
 const TimeContext = React.createContext(0)
-function SessionRow({ session, selected, selectSession, project }) {
+function SessionRow({ session, selected, selectSession, project, onContextMenu }) {
   const marker=React.useContext(Markers)[session.key]
   const [dragging,setDragging]=useState(false)
   const now = React.useContext(TimeContext)
@@ -360,7 +360,9 @@ function SessionRow({ session, selected, selectSession, project }) {
   const noteLabel=marker&&[(shared?'共享笔记：'+marker.sessions.slice(0,3).map(s=>s.title||'未命名会话').join('、')+(marker.sessions.length>3?'等 '+marker.sessions.length+' 个会话':''):'有笔记'),marker.count?marker.count+' 项待办':'无未完成待办'].join(' · ')
   return <button className={'session-row'+(dragging?' is-dragging':'')} draggable
     onDragStart={e=>{const payload={provider:session.provider,id:session.id};setSessionDrag(payload);e.dataTransfer.effectAllowed='link';e.dataTransfer.setData(SESSION_DRAG_TYPE,JSON.stringify(payload));e.dataTransfer.setData('text/plain',session.title||session.id);setDragging(true)}}
-    onDragEnd={()=>{setSessionDrag(null);setDragging(false)}} aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
+    onDragEnd={()=>{setSessionDrag(null);setDragging(false)}}
+    onContextMenu={onContextMenu?e=>{e.preventDefault();onContextMenu(session,e.clientX,e.clientY)}:undefined}
+    aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
     {marker&&<span className="note-badge" style={{'--note-hue':marker.hue}} aria-label={noteLabel} title={noteLabel}>
@@ -397,7 +399,39 @@ export function HarnessHistory() {
   const [allNotes,setAllNotes]=useState(false)
   const [fallback,setFallback]=useState(null)
   const [archived, setArchived] = useState(false)
+  const [hiddenView, setHiddenView] = useState(false)
+  const [hiddenKeys, setHiddenKeys] = useState(() => new Set())
+  const [contextMenu, setContextMenu] = useState(null)
   const [notice, setNotice] = useState('')
+  useEffect(() => {
+    let active = true
+    window.desk.invoke('hidden-sessions').then(list => {
+      if (active && Array.isArray(list)) setHiddenKeys(new Set(list))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
+  useEffect(() => {
+    if (!contextMenu) return
+    const close = () => setContextMenu(null)
+    window.addEventListener('pointerdown', close)
+    window.addEventListener('keydown', close)
+    return () => {
+      window.removeEventListener('pointerdown', close)
+      window.removeEventListener('keydown', close)
+    }
+  }, [contextMenu])
+  async function updateHidden(action, session) {
+    setContextMenu(null)
+    try {
+      const list = await window.desk.invoke('hidden-sessions', action, session.key)
+      if (Array.isArray(list)) setHiddenKeys(new Set(list))
+      if (action === 'hide' && selectedKey === session.key) setSelectedKey('')
+      setNotice(action === 'hide' ? '已隐藏会话，可在「已隐藏」列表中恢复。' : '已重新显示该会话。')
+    } catch (e) { setError(ipcMessage(e)) }
+  }
+  function openSessionMenu(session, x, y) {
+    setContextMenu({ session, x, y })
+  }
   const [catalog, setCatalog] = useState({ providers: [], projects: [] })
   const [latestCodex, setLatestCodex] = useState(null)
   const [searched, setSearched] = useState(null)
@@ -680,8 +714,9 @@ export function HarnessHistory() {
         ...session, provider: entry.id, providerName: entry.name, key: entry.id + ':' + session.id
       }))
     }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot) || s.roots?.some(inScope))
+      .filter(s => hiddenView ? hiddenKeys.has(s.key) : !hiddenKeys.has(s.key))
       .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects])
+  }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects, hiddenView, hiddenKeys])
   const candidateSessions=useMemo(()=>[...new Map([...catalog.providers.flatMap(entry=>mergeSessions(entry.sessions,entry.id==='codex'?latestCodex?.sessions||[]:[])
     .map(session=>({...session,provider:entry.id,providerName:entry.name,key:entry.id+':'+session.id}))),...sessions].map(session=>[session.key,session])).values()],[catalog.providers,latestCodex,sessions])
   async function searchSessions(term,cursors){
@@ -778,6 +813,7 @@ export function HarnessHistory() {
     setTodo(false);setFallback(null)
     navigation.current++
     pendingJump.current=null
+    setHiddenView(false)
     setArchived(!archived)
     if (provider === 'antigravity') setProvider('')
     setSearch('')
@@ -786,6 +822,23 @@ export function HarnessHistory() {
     setNotice('')
     setCatalog({ providers: [], projects: [] })
     refresh()
+  }
+
+  function toggleHiddenView() {
+    setOverview(false)
+    setTodo(false);setFallback(null)
+    navigation.current++
+    pendingJump.current=null
+    if (archived) {
+      setArchived(false)
+      setCatalog({ providers: [], projects: [] })
+      refresh()
+    }
+    setHiddenView(!hiddenView)
+    setSearch('')
+    setScoped(false)
+    setSelectedKey('')
+    setNotice('')
   }
 
   function chooseProvider(id) {
@@ -850,14 +903,17 @@ export function HarnessHistory() {
   function renderGroup(group) {
     const id = query ? `search:${group.id}` : group.id
     const expanded = opened[id] ?? (group.sessions.some(s=>s.key===selected?.key) || !!query || group.id === firstGroup?.id || (group.named && namedGroups.indexOf(group) < 3))
-    return <SessionGroup key={id} group={group} expanded={expanded} selected={selected} selectSession={selectSession}
+    return <SessionGroup key={id} group={group} expanded={expanded} selected={selected} selectSession={selectSession} onContextMenu={openSessionMenu}
       toggle={() => setOpened(previous => ({ ...previous, [id]: !expanded }))}/>
   }
 
   return <Markers.Provider value={notes.markers}><section className="harness-history" aria-label="本机会话">
       <section className="session-list" aria-label="会话列表">
         <div className="session-list-heading">
-          <div className="harness-heading"><h1><img alt="" src={brand} width="25" height="25"/>{archived ? '已归档' : '本机会话'}</h1>
+          <div className="harness-heading"><h1><img alt="" src={brand} width="25" height="25"/>{archived ? '已归档' : hiddenView ? '已隐藏' : '本机会话'}</h1>
+            <button className="harness-refresh" aria-label={hiddenView ? '返回本机会话' : '已隐藏'} title={hiddenView ? '返回本机会话' : `已隐藏${hiddenKeys.size ? ` (${hiddenKeys.size})` : ''}`} aria-pressed={hiddenView} onClick={toggleHiddenView} disabled={busy}>
+              {hiddenView ? <Eye size={16}/> : <EyeOff size={16}/>}
+            </button>
             <button className="harness-refresh" aria-label={archived ? '返回本机会话' : '已归档'} title={archived ? '返回本机会话' : '已归档'} aria-pressed={archived} onClick={toggleArchive} disabled={busy}>
               {archived ? <ArchiveRestore size={16}/> : <Archive size={16}/>}
             </button>
@@ -920,10 +976,10 @@ export function HarnessHistory() {
           {matchingProviders.filter(entry => entry.message && (provider || entry.status === 'error')).map(entry => <p className="session-empty error" key={entry.id} role="status">{entry.name} · {entry.message}</p>)}
           {pinned.length>0&&<section className="session-pinned" aria-label="笔记置顶的会话">
             <h2 className="session-list-label">笔记置顶</h2>
-            {pinned.map(session=><SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession} project={view==='recent'?groupNames.get(session.key):undefined}/>)}
+            {pinned.map(session=><SessionRow key={session.key} session={session} selected={selected} selectSession={selectSession} onContextMenu={openSessionMenu} project={view==='recent'?groupNames.get(session.key):undefined}/>)}
           </section>}
           {view==='recent' && timeline.length>0 && <section className="session-recent" aria-label="最近更新的会话">
-            {timeline.slice(0,end).map(({session,project})=><SessionTree key={session.key} session={session} project={project} childrenById={timelineTree.children} selected={selected} selectSession={selectSession}/>)}
+            {timeline.slice(0,end).map(({session,project})=><SessionTree key={session.key} session={session} project={project} childrenById={timelineTree.children} selected={selected} selectSession={selectSession} onContextMenu={openSessionMenu}/>)}
             {timeline.length>end && <button className="session-expand" onClick={()=>setVisibleCount(end+60)}>展开更多 · 还有 {timeline.length-end} 条</button>}
           </section>}
           {searching && <p className="session-empty" role="status">正在搜索会话…</p>}
@@ -946,5 +1002,12 @@ export function HarnessHistory() {
       </section>
       {overview?<SessionOverview notes={notes} logo={id=><AgentLogo id={id}/>} onOpen={openOverviewSession}/>:selected ? showContentByDefault===null ? <div className="session-placeholder" role="status">正在读取会话设置…</div> : <SessionReader key={selected.key} revision={revision} focus={focus} session={selected} finalOnly={finalOnly} autoSort={autoSort} showContentByDefault={showContentByDefault} openRevision={openRevision} onModeChange={changeMode} candidates={candidateSessions} searchSessions={searchSessions} openSession={openNote} openSource={openSource} sourceRequest={sourceRequest} clearSourceRequest={request=>setSourceRequest(current=>current===request?null:current)}/> : <div className="session-placeholder"><img src={brand} width="46" height="46" alt=""/><h2>{archived ? '已归档' : '阅读本地会话'}</h2><p>{archived ? '选择归档会话以查看内容、恢复或永久删除。' : recent.length ? '从最近的会话继续阅读，或在左侧搜索项目。' : '从左侧选择一个本地会话。'}</p>
         {recent.slice(0,3).map(session=><button key={session.key} onClick={()=>selectSession(session.key)}><AgentLogo id={session.provider} name={session.providerName}/><span>{session.title}</span></button>)}</div>}
+      {contextMenu && <div className="session-context-menu" role="menu" style={{left: Math.min(contextMenu.x, window.innerWidth - 150), top: Math.min(contextMenu.y, window.innerHeight - 60)}} onPointerDown={e => e.stopPropagation()}>
+        {hiddenKeys.has(contextMenu.session.key) ? (
+          <button role="menuitem" onClick={() => updateHidden('unhide', contextMenu.session)}><Eye size={14}/>重新显示</button>
+        ) : (
+          <button role="menuitem" onClick={() => updateHidden('hide', contextMenu.session)}><EyeOff size={14}/>隐藏会话</button>
+        )}
+      </div>}
   </section></Markers.Provider>
 }

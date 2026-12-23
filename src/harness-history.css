@@ -301,3 +301,6 @@
 
 .session-side-label { flex: none; color: var(--session-muted); font-size: 10px; white-space: nowrap; }
 @container (max-width: 260px) { .session-list .session-row > .session-side-label { display: inline; } }
+.session-context-menu { position: fixed; z-index: 2000; min-width: 132px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 24px #0004; }
+.session-context-menu button { display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 9px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); font-size: 12px; cursor: pointer; text-align: left; }
+.session-context-menu button:hover { background: var(--raised); color: var(--accent); }
