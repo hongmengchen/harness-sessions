@@ -84,6 +84,10 @@ struct Session {
     roots: Vec<String>,
     #[serde(default)]
     summary_only: bool,
+    #[serde(default)]
+    live: Option<String>,
+    #[serde(default)]
+    process: Option<Value>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -323,6 +327,21 @@ impl Service {
                     .map(|r| r.parent_conversation_id.trim().to_string())
                     .filter(|p| !p.is_empty() && p != &id);
                 let relation_kind = parent_id.as_ref().map(|_| "child".to_string());
+                let (live, process) = row
+                    .map(|r| {
+                        let st = antigravity_live_status(&r.status, r.not_fully_idle, r.killed);
+                        let proc_val = if r.not_fully_idle || st == "working" {
+                            Some(json!({
+                                "kind": if r.not_fully_idle && r.status == "CASCADE_RUN_STATUS_IDLE" { "background" } else { "interactive" },
+                                "alive": true,
+                                "state": r.status,
+                            }))
+                        } else {
+                            None
+                        };
+                        (Some(st.to_string()), proc_val)
+                    })
+                    .unwrap_or((None, None));
                 let session = Session {
                     id,
                     title: clip(&title.replace(['\r', '\n'], " "), 160),
@@ -335,6 +354,8 @@ impl Service {
                     project_id,
                     roots,
                     summary_only: file.is_none(),
+                    live,
+                    process,
                     file: parsed
                         .take()
                         .map(|s| s.file)
@@ -665,6 +686,8 @@ impl Service {
             project_id: None,
             roots: Vec::new(),
             summary_only: false,
+            live: None,
+            process: None,
             file,
         })
     }
@@ -732,6 +755,7 @@ impl Service {
             }
         }
         let (desktop_relations, desktop_titles) = Self::claude_desktop_meta(&claude_ids);
+        let claude_live = read_claude_live_sessions(&claude);
         for s in &mut claude_sessions {
             if s.parent_id.is_none() {
                 if let Some((pid, kind)) = desktop_relations.get(&s.id) {
@@ -743,6 +767,10 @@ impl Service {
                 if let Some(t) = desktop_titles.get(&s.id) {
                     s.title = clip(&t.replace(['\r', '\n'], " "), 160);
                 }
+            }
+            if let Some((live, proc_info)) = claude_live.get(&s.id) {
+                s.live = Some(live.clone());
+                s.process = Some(proc_info.clone());
             }
         }
         out.extend(claude_sessions);
@@ -792,6 +820,11 @@ impl Service {
         }
         if s.summary_only {
             obj["summaryOnly"] = json!(true);
+        }
+        if let Some(live) = &s.live {
+            if matches!(live.as_str(), "working" | "waiting" | "failed") {
+                obj["hook"] = json!({"live": live});
+            }
         }
         obj
     }
@@ -1016,8 +1049,58 @@ impl Service {
             }
             "locate" => Ok(Self::public(&self.find(arg(args, 0)?, arg(args, 1)?)?)),
             "harness-inspect" => {
-                let s = self.find(arg(args, 0)?, arg(args, 1)?)?;
-                Ok(json!({"session":Self::public(&s),"messages":self.messages(&s,false)?}))
+                let provider = arg(args, 0)?;
+                let id = arg(args, 1)?;
+                let mut s = self.find(provider, id)?;
+                // Refresh live status on every poll so the UI reflects running/background state immediately.
+                let (_, claude_home, gemini_home) = self.homes();
+                if provider == "claude" {
+                    let live_map = read_claude_live_sessions(&claude_home);
+                    if let Some((live, proc_info)) = live_map.get(id) {
+                        s.live = Some(live.clone());
+                        s.process = Some(proc_info.clone());
+                    } else {
+                        s.live = Some("unknown".into());
+                        s.process = None;
+                    }
+                } else if provider == "antigravity" {
+                    let mut found = None;
+                    for folder in ["antigravity", "antigravity-cli", "antigravity-insiders"] {
+                        let summaries = antigravity_db::read_summaries(&gemini_home.join(folder));
+                        if let Some(r) = summaries.get(id) {
+                            let st = antigravity_live_status(&r.status, r.not_fully_idle, r.killed);
+                            let proc_val = if r.not_fully_idle || st == "working" {
+                                Some(json!({
+                                    "kind": if r.not_fully_idle && r.status == "CASCADE_RUN_STATUS_IDLE" { "background" } else { "interactive" },
+                                    "alive": true,
+                                    "state": r.status,
+                                }))
+                            } else {
+                                None
+                            };
+                            found = Some((st.to_string(), proc_val));
+                            break;
+                        }
+                    }
+                    if let Some((st, proc_val)) = found {
+                        s.live = Some(st);
+                        s.process = proc_val;
+                    }
+                }
+                let revision = fs::metadata(&s.file)
+                    .ok()
+                    .and_then(|m| {
+                        let ts = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
+                        Some(format!("{}:{ts}", m.len()))
+                    });
+                let live_str = s.live.clone().unwrap_or_else(|| "unknown".into());
+                Ok(json!({
+                    "session": Self::public(&s),
+                    "messages": self.messages(&s, false)?,
+                    "live": live_str,
+                    "process": s.process,
+                    "revision": revision,
+                }))
             }
             "notebook" => self.notebook.handle(args),
             "session.reminder" => {
@@ -1039,7 +1122,33 @@ impl Service {
                     json!({"revision": revision}),
                 ])
             }
-            "session.signals" => Ok(json!([])),
+            "session.signals" => {
+                let (_, claude_home, gemini_home) = self.homes();
+                let mut signals = Vec::new();
+                for (id, (live, proc_info)) in read_claude_live_sessions(&claude_home) {
+                    if matches!(live.as_str(), "working" | "waiting" | "failed") {
+                        signals.push(json!({"provider": "claude", "id": id, "live": live, "process": proc_info}));
+                    }
+                }
+                for folder in ["antigravity", "antigravity-cli", "antigravity-insiders"] {
+                    for (id, r) in antigravity_db::read_summaries(&gemini_home.join(folder)) {
+                        let st = antigravity_live_status(&r.status, r.not_fully_idle, r.killed);
+                        if matches!(st, "working" | "waiting" | "failed") {
+                            signals.push(json!({
+                                "provider": "antigravity",
+                                "id": id,
+                                "live": st,
+                                "process": {
+                                    "kind": if r.not_fully_idle && r.status == "CASCADE_RUN_STATUS_IDLE" { "background" } else { "interactive" },
+                                    "alive": true,
+                                    "state": r.status,
+                                }
+                            }));
+                        }
+                    }
+                }
+                Ok(json!(signals))
+            }
             "session.context" => Ok(json!({"items":[],"more":false,"incomplete":false})),
             "session.associations" => Ok(json!([])),
             "session.check" => Ok(json!({"changed":false})),
@@ -1073,6 +1182,107 @@ fn is_uuid(s: &str) -> bool {
         && b.iter()
             .enumerate()
             .all(|(i, c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+}
+
+fn antigravity_live_status(status: &str, not_fully_idle: bool, killed: bool) -> &'static str {
+    if killed {
+        return "stopped";
+    }
+    let up = status.to_ascii_uppercase();
+    if up.contains("WAIT") || up.contains("APPROVAL") || up.contains("INPUT") {
+        return "waiting";
+    }
+    if up.contains("ERROR") || up.contains("FAIL") {
+        return "failed";
+    }
+    if up.contains("RUNNING") || not_fully_idle {
+        return "working";
+    }
+    if up.contains("IDLE") {
+        return "idle";
+    }
+    "unknown"
+}
+
+fn read_claude_live_sessions(claude_home: &Path) -> HashMap<String, (String, Value)> {
+    let mut out = HashMap::new();
+    let Ok(rd) = fs::read_dir(claude_home.join("sessions")) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_file() || p.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Ok(raw) = fs::read(&p) else { continue };
+        let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
+        let Some(sid) = v.get("sessionId").and_then(Value::as_str) else {
+            continue;
+        };
+        if sid.is_empty() {
+            continue;
+        }
+        let pid = v.get("pid").and_then(Value::as_u64).unwrap_or(0) as u32;
+        let alive = pid > 0 && is_pid_alive(pid);
+        let status = v.get("status").and_then(Value::as_str).unwrap_or("");
+        let state = v.get("state").and_then(Value::as_str).unwrap_or("");
+        let mut live = match status {
+            "busy" | "working" => "working",
+            "waiting" => "waiting",
+            "idle" => "idle",
+            _ => match state {
+                "blocked" => "waiting",
+                "done" => "done",
+                "failed" => "failed",
+                "stopped" => "stopped",
+                "working" => "working",
+                _ => "unknown",
+            },
+        };
+        if !alive && matches!(live, "working" | "waiting") {
+            live = "idle";
+        }
+        let kind = v.get("kind").and_then(Value::as_str).unwrap_or("interactive");
+        let waiting_for = v.get("waitingFor").and_then(Value::as_str);
+        let mut proc_info = json!({
+            "kind": kind,
+            "alive": alive,
+            "state": if !state.is_empty() { state } else { status },
+        });
+        if let Some(wf) = waiting_for {
+            proc_info["waitingFor"] = json!(wf);
+        }
+        out.insert(sid.to_string(), (live.to_string(), proc_info));
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn is_pid_alive(pid: u32) -> bool {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn GetExitCodeProcess(handle: *mut std::ffi::c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let mut code: u32 = 0;
+        let ok = GetExitCodeProcess(h, &mut code) != 0;
+        CloseHandle(h);
+        ok && code == STILL_ACTIVE
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_pid_alive(_pid: u32) -> bool {
+    true
 }
 
 fn extract_user_request(s: &str) -> &str {
@@ -1167,7 +1377,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.5");
+        println!("2.0.6");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {

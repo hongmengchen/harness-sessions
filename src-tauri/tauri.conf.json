@@ -1,6 +1,6 @@
 {
   "productName": "Harness Sessions 2",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "identifier": "com.hongmengchen.v2.harness-sessions",
   "build": {
     "frontendDist": "generated/web"
@@ -45,7 +45,8 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4RjhFMzg0RTA4MDIzQ0IKUldUTEk0RGdoT1A0eUh1ZzQvY05sejd5eTF4SWpJcUJpVVJtVGFJR2FFVk1CMy9HenFnZDNxSFoK",
       "endpoints": [
         "https://github.com/hongmengchen/harness-sessions/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": { "installMode": "quiet" }
     }
   },
   "bundle": {

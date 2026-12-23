@@ -1552,7 +1552,7 @@ dependencies = [
 [[package]]
 name = "harness-desktop"
 version = "2.0.1"
-source = "git+https://github.com/hongmengchen/harness-core.git?rev=fdc26da3d1937008d92c0b072a81caa1bbebe6ad#fdc26da3d1937008d92c0b072a81caa1bbebe6ad"
+source = "git+https://github.com/hongmengchen/harness-core.git?rev=6d61abbc47b3a42d16260b3a7d5e89dc12080860#6d61abbc47b3a42d16260b3a7d5e89dc12080860"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "harness-sessions-v2"
-version = "2.0.5"
+version = "2.0.6"
 dependencies = [
  "harness-desktop",
  "serde_json",

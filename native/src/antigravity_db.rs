@@ -11,6 +11,9 @@ pub struct SummaryRow {
     pub parent_conversation_id: String,
     pub agent_name: String,
     pub step_count: i64,
+    pub status: String,
+    pub not_fully_idle: bool,
+    pub killed: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,7 +135,7 @@ fn read_summaries_platform(db_path: &Path) -> HashMap<String, SummaryRow> {
             }
         };
         let sql = format!(
-            "SELECT conversation_id, {}, substr({},1,160), {}, {}, {}, {}, {}, {}, {} FROM conversation_summaries",
+            "SELECT conversation_id, {}, substr({},1,160), {}, {}, {}, {}, {}, {}, {}, {}, {}, {} FROM conversation_summaries",
             pick("title"),
             if cols.contains("preview") { "preview" } else { "''" },
             pick("workspace_uris"),
@@ -142,6 +145,9 @@ fn read_summaries_platform(db_path: &Path) -> HashMap<String, SummaryRow> {
             pick("agent_name"),
             pick_num("nesting_depth"),
             pick_num("step_count"),
+            pick("status"),
+            pick_num("not_fully_idle"),
+            pick_num("killed"),
         );
         let Ok(c_sql) = CString::new(sql) else {
             sqlite3_close(db);
@@ -166,6 +172,9 @@ fn read_summaries_platform(db_path: &Path) -> HashMap<String, SummaryRow> {
                     parent_conversation_id: col_text(stmt, 6),
                     agent_name: col_text(stmt, 7),
                     step_count: sqlite3_column_int64(stmt, 9),
+                    status: col_text(stmt, 10),
+                    not_fully_idle: sqlite3_column_int64(stmt, 11) != 0,
+                    killed: sqlite3_column_int64(stmt, 12) != 0,
                 };
                 out.insert(id, row);
             }
