@@ -52,7 +52,7 @@ export function SessionOverview({notes,logo,onOpen}){
       <div className="overview-section-heading"><div><h3>各 Harness</h3><p>按会话统计，未识别状态不会算作空闲</p></div>{ready.length>0&&<span>{amount(sum('unknown'))} 个状态未知</span>}</div>
       {!data&&refreshing&&<p className="overview-empty" role="status">正在读取本机 Harness 状态…</p>}
       <section className="overview-providers" aria-label="各 Harness 统计">{providers.map(provider=><Provider key={provider.id} provider={provider} logo={logo} onOpen={onOpen}/>)}</section>
-      <p className="overview-footnote">处理中和等待操作以可识别的会话为单位，不代表子任务数量。Codex 与 Claude 状态依赖本机进程或最近 15 分钟的状态信号，可能不完整或延迟；在左侧选择对应 Harness 可查看状态 Hook 设置。Antigravity 暂不提供可确认的运行中状态。笔记待办包含归档或来源缺失的笔记，共享笔记只计一次。</p>
+      <p className="overview-footnote">处理中和等待操作以可识别的会话为单位，不代表子任务数量。Claude 与 Antigravity 状态读取自本机桌面端会话元数据，可能存在短暂延迟；Codex 状态暂不支持实时检测。笔记待办包含归档或来源缺失的笔记，共享笔记只计一次。</p>
     </div>
   </main>
 }

@@ -1091,10 +1091,86 @@ impl Service {
                 }))
             }
             "harness-overview" => {
-                let all = self.sessions(false);
+                let checked_at = std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                let hidden = self.settings.hidden_sessions.clone();
+                let (all, _) = self.ensure_cache(true);
+                let providers = ["codex", "claude", "antigravity"]
+                    .iter()
+                    .map(|id| {
+                        let name = match *id {
+                            "codex" => "Codex",
+                            "claude" => "Claude Code",
+                            _ => "Antigravity",
+                        };
+                        let rows: Vec<&Session> = all
+                            .iter()
+                            .filter(|s| {
+                                s.provider == *id
+                                    && !s.archived
+                                    && !hidden.iter().any(|h| h == &format!("{}:{}", s.provider, s.id))
+                            })
+                            .collect();
+                        let total = rows.len();
+                        let mut working = 0usize;
+                        let mut waiting = 0usize;
+                        let mut unknown = 0usize;
+                        let mut last_updated = 0u64;
+                        let mut active: Vec<&Session> = Vec::new();
+                        for s in &rows {
+                            if s.updated_at > last_updated {
+                                last_updated = s.updated_at;
+                            }
+                            match s.live.as_deref() {
+                                Some("working") => {
+                                    working += 1;
+                                    active.push(s);
+                                }
+                                Some("waiting") => {
+                                    waiting += 1;
+                                    active.push(s);
+                                }
+                                Some("idle" | "done" | "failed" | "stopped") => {}
+                                _ => unknown += 1,
+                            }
+                        }
+                        let other = total.saturating_sub(working + waiting + unknown);
+                        active.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                        let active_json: Vec<Value> = active
+                            .into_iter()
+                            .take(20)
+                            .map(|s| {
+                                let mut v = Self::public(s);
+                                if let Some(obj) = v.as_object_mut() {
+                                    obj.insert("live".into(), json!(s.live.as_deref().unwrap_or("working")));
+                                }
+                                v
+                            })
+                            .collect();
+                        let live_supported = matches!(*id, "claude" | "antigravity");
+                        json!({
+                            "id": id,
+                            "name": name,
+                            "status": "ready",
+                            "liveSupported": live_supported,
+                            "complete": true,
+                            "lastUpdated": if last_updated > 0 { json!(last_updated) } else { Value::Null },
+                            "counts": {
+                                "total": total,
+                                "working": working,
+                                "waiting": waiting,
+                                "unknown": unknown,
+                                "other": other,
+                            },
+                            "active": active_json,
+                        })
+                    })
+                    .collect::<Vec<_>>();
                 Ok(json!({
-                    "total": all.iter().filter(|s| !s.archived).count(),
-                    "providers": ["codex", "claude", "antigravity"]
+                    "checkedAt": checked_at,
+                    "providers": providers,
                 }))
             }
             "harness-more" => {
@@ -1263,7 +1339,12 @@ impl Service {
                 copy_image_b64_to_clipboard(data)?;
                 Ok(json!(true))
             }
-            "open-project" | "harness-open-link" => Ok(json!(true)),
+            "open-project" => Ok(json!(true)),
+            "harness-open-link" => {
+                let href = arg(args, 0)?;
+                open_external_link(href)?;
+                Ok(json!(true))
+            }
             _ => Err(format!("Rust 后台暂未开放方法 {method}")),
         }
     }
@@ -1476,6 +1557,36 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+fn open_external_link(href: &str) -> Result<()> {
+    let trimmed = href.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("仅支持打开 http/https 链接".into());
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("链接包含非法字符".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(err)?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = trimmed;
+        Err("当前平台暂不支持打开外链".into())
+    }
+}
+
 fn copy_text_to_clipboard(text: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -1592,7 +1703,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.10");
+        println!("2.0.11");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
