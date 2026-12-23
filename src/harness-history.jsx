@@ -355,7 +355,9 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
   const now = React.useContext(TimeContext)
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
   const relation = session.parentId ? (session.relationKind==='child' ? '子会话' : '侧边聊天') : ''
-  const info = [session.providerName, relation, time, session.archived && '已归档'].filter(Boolean).join(' · ')
+  const modelLabel = typeof session.model === 'string' && session.model.trim() ? session.model.trim().split('/').pop() : ''
+  const subtitle = [project, modelLabel].filter(Boolean).join(' · ')
+  const info = [session.providerName, modelLabel && `模型: ${session.model}`, relation, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   const shared=marker?.sessions.length>1
   const noteLabel=marker&&[(shared?'共享笔记：'+marker.sessions.slice(0,3).map(s=>s.title||'未命名会话').join('、')+(marker.sessions.length>3?'等 '+marker.sessions.length+' 个会话':''):'有笔记'),marker.count?marker.count+' 项待办':'无未完成待办'].join(' · ')
   return <button className={'session-row'+(dragging?' is-dragging':'')} draggable
@@ -364,7 +366,7 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
     onContextMenu={onContextMenu?e=>{e.preventDefault();onContextMenu(session,e.clientX,e.clientY)}:undefined}
     aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
-    <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
+    <span className="session-subject"><strong>{session.title}</strong>{subtitle && <small title={session.model || project}>{subtitle}</small>}</span>
     {marker&&<span className="note-badge" style={{'--note-hue':marker.hue}} aria-label={noteLabel} title={noteLabel}>
       {shared&&<Link2 size={11} aria-hidden="true"/>}{marker.count?<b className="task-count" aria-hidden="true">{marker.count}</b>:<NotebookPen size={12} aria-hidden="true"/>}
     </span>}

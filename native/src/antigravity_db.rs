@@ -23,6 +23,7 @@ pub struct CodexThreadRow {
     pub first_user_message: String,
     pub cwd: String,
     pub parent_id: String,
+    pub model: String,
     pub updated_at_ms: i64,
     pub archived: bool,
 }
@@ -269,7 +270,7 @@ fn read_codex_threads_platform(db_path: &Path) -> HashMap<String, CodexThreadRow
             if cols.contains(name) { name } else { "0" }
         };
         let sql = format!(
-            "SELECT id, {}, {}, substr({},1,240), {}, {}, {}, {} FROM threads",
+            "SELECT id, {}, {}, substr({},1,240), {}, {}, {}, {}, {} FROM threads",
             pick("title"),
             pick("name"),
             if cols.contains("first_user_message") { "first_user_message" } else { "''" },
@@ -277,6 +278,7 @@ fn read_codex_threads_platform(db_path: &Path) -> HashMap<String, CodexThreadRow
             pick("attached_thread_parent_id"),
             pick_num("updated_at_ms"),
             pick_num("archived"),
+            pick("model"),
         );
         let Ok(c_sql) = CString::new(sql) else {
             sqlite3_close(db);
@@ -303,6 +305,7 @@ fn read_codex_threads_platform(db_path: &Path) -> HashMap<String, CodexThreadRow
                         first_user_message: col_text(stmt, 3),
                         cwd,
                         parent_id: col_text(stmt, 5),
+                        model: col_text(stmt, 8),
                         updated_at_ms: sqlite3_column_int64(stmt, 6),
                         archived: sqlite3_column_int64(stmt, 7) != 0,
                     },

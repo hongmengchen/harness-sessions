@@ -88,6 +88,8 @@ struct Session {
     #[serde(default)]
     summary_only: bool,
     #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
     live: Option<String>,
     #[serde(default)]
     process: Option<Value>,
@@ -359,6 +361,7 @@ impl Service {
                         (Some(st.to_string()), proc_val)
                     })
                     .unwrap_or((None, None));
+                let ag_model = parsed.as_ref().and_then(|s| s.model.clone());
                 let session = Session {
                     id,
                     title: clip(&title.replace(['\r', '\n'], " "), 160),
@@ -371,6 +374,7 @@ impl Service {
                     project_id,
                     roots,
                     summary_only: file.is_none(),
+                    model: ag_model,
                     live,
                     process,
                     file: parsed
@@ -556,6 +560,7 @@ impl Service {
         let mut custom_title = String::new();
         let mut last_prompt = String::new();
         let mut workspace = String::new();
+        let mut model: Option<String> = None;
         let mut updated = meta
             .modified()
             .ok()?
@@ -646,32 +651,55 @@ impl Service {
                 break;
             }
         }
-        // Scan trailing bytes for Claude custom-title / summary / ai-title / last-prompt
-        if provider == "claude" && custom_title.is_empty() {
+        // Scan trailing bytes for Claude custom-title / summary / ai-title / last-prompt,
+        // and for Claude/Antigravity active model name.
+        if provider == "claude" || provider == "antigravity" {
             let tail = Self::read_tail(&file, TAIL_BYTES);
-            for line in tail.split(|b| *b == b'\n').rev() {
+            let scan_bytes = if tail.is_empty() { bytes.as_slice() } else { tail.as_slice() };
+            for line in scan_bytes.split(|b| *b == b'\n').rev() {
                 if line.is_empty() {
                     continue;
                 }
                 let Ok(v) = serde_json::from_slice::<Value>(line) else {
                     continue;
                 };
-                if let Some(ct) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-                    custom_title = ct.replace(['\r', '\n'], " ");
-                    break;
-                }
-                if custom_title.is_empty() {
-                    if let Some(sum) = v.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-                        custom_title = sum.replace(['\r', '\n'], " ");
-                    } else if let Some(ai) = v.get("aiTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
-                        custom_title = ai.replace(['\r', '\n'], " ");
+                if model.is_none() {
+                    if let Some(m) = v
+                        .get("model")
+                        .and_then(Value::as_str)
+                        .or_else(|| {
+                            v.get("message")
+                                .and_then(|msg| msg.get("model"))
+                                .and_then(Value::as_str)
+                        })
+                        .or_else(|| {
+                            v.get("payload")
+                                .and_then(|p| p.get("model"))
+                                .and_then(Value::as_str)
+                        })
+                    {
+                        let trimmed = m.trim();
+                        if !trimmed.is_empty() {
+                            model = Some(trimmed.to_string());
+                        }
                     }
                 }
-                if last_prompt.is_empty() {
-                    if let Some(lp) = v.get("lastPrompt").and_then(Value::as_str) {
-                        let cleaned = clean_title_text(lp);
-                        if !cleaned.is_empty() {
-                            last_prompt = cleaned;
+                if provider == "claude" {
+                    if custom_title.is_empty() {
+                        if let Some(ct) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                            custom_title = ct.replace(['\r', '\n'], " ");
+                        } else if let Some(sum) = v.get("summary").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                            custom_title = sum.replace(['\r', '\n'], " ");
+                        } else if let Some(ai) = v.get("aiTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                            custom_title = ai.replace(['\r', '\n'], " ");
+                        }
+                    }
+                    if last_prompt.is_empty() {
+                        if let Some(lp) = v.get("lastPrompt").and_then(Value::as_str) {
+                            let cleaned = clean_title_text(lp);
+                            if !cleaned.is_empty() {
+                                last_prompt = cleaned;
+                            }
                         }
                     }
                 }
@@ -679,6 +707,9 @@ impl Service {
                     if let Some(ts) = parse_timestamp_ms(t) {
                         updated = updated.max(ts);
                     }
+                }
+                if model.is_some() && (provider != "claude" || !custom_title.is_empty()) {
+                    break;
                 }
             }
         }
@@ -703,6 +734,7 @@ impl Service {
             project_id: None,
             roots: Vec::new(),
             summary_only: false,
+            model,
             live: None,
             process: None,
             file,
@@ -742,6 +774,9 @@ impl Service {
                         }
                         if t.updated_at_ms > 0 {
                             s.updated_at = s.updated_at.max(t.updated_at_ms as u64);
+                        }
+                        if s.model.is_none() && !t.model.trim().is_empty() {
+                            s.model = Some(t.model.trim().to_string());
                         }
                         if t.archived {
                             s.archived = true;
@@ -837,6 +872,9 @@ impl Service {
         }
         if s.summary_only {
             obj["summaryOnly"] = json!(true);
+        }
+        if let Some(model) = &s.model {
+            obj["model"] = json!(model);
         }
         if let Some(live) = &s.live {
             if matches!(live.as_str(), "working" | "waiting" | "failed") {
@@ -1436,7 +1474,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.8");
+        println!("2.0.9");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
