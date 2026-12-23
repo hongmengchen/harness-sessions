@@ -28,3 +28,6 @@ shell/
 /v2/out/
 /native/target/
 /native/dist/
+
+# Stray settings written when a native backend runs from the repo root
+/settings.json
