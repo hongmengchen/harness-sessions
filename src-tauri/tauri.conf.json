@@ -1,6 +1,6 @@
 {
   "productName": "Harness Sessions 2",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "identifier": "com.hongmengchen.v2.harness-sessions",
   "build": {
     "frontendDist": "generated/web"

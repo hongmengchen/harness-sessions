@@ -1240,7 +1240,29 @@ impl Service {
             "codex-hooks" | "claude-hooks" | "antigravity-hooks" => {
                 Ok(json!({"present":false,"changed":false,"message":"Hook 由官方 Agent 管理。"}))
             }
-            "note-copy" | "note-copy-image" | "harness-copy-ref" => Ok(json!(true)),
+            "session.alerts" => Ok(json!([])),
+            "note-copy" | "harness-copy-ref" => {
+                let text = args.first().and_then(Value::as_str).unwrap_or("");
+                if !text.is_empty() {
+                    copy_text_to_clipboard(text)?;
+                }
+                Ok(json!(true))
+            }
+            "note-copy-image" => {
+                // args: [session, src, base64_png]
+                let data = args
+                    .get(2)
+                    .and_then(Value::as_str)
+                    .ok_or("缺少图片数据")?;
+                if data.is_empty() {
+                    return Err("图片数据为空".into());
+                }
+                if data.len() > 48 * 1024 * 1024 {
+                    return Err("图片过大，无法复制".into());
+                }
+                copy_image_b64_to_clipboard(data)?;
+                Ok(json!(true))
+            }
             "open-project" | "harness-open-link" => Ok(json!(true)),
             _ => Err(format!("Rust 后台暂未开放方法 {method}")),
         }
@@ -1454,6 +1476,102 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+fn copy_text_to_clipboard(text: &str) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let tmp = env::temp_dir().join(format!(
+            "hmck-clip-{}.txt",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        {
+            let mut f = fs::File::create(&tmp).map_err(err)?;
+            f.write_all(text.as_bytes()).map_err(err)?;
+        }
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $t = [IO.File]::ReadAllText('{}', [Text.Encoding]::UTF8); [System.Windows.Forms.Clipboard]::SetText($t)",
+            tmp.to_string_lossy().replace('\'', "''")
+        );
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .status()
+            .map_err(err);
+        let _ = fs::remove_file(&tmp);
+        if !status?.success() {
+            return Err("写入剪贴板失败".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        Ok(())
+    }
+}
+
+fn copy_image_b64_to_clipboard(b64_png: &str) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let b64_path = env::temp_dir().join(format!("hmck-img-{stamp}.b64"));
+        let png_path = env::temp_dir().join(format!("hmck-img-{stamp}.png"));
+        let cleaned = b64_png
+            .trim()
+            .trim_start_matches("data:image/png;base64,");
+        fs::write(&b64_path, cleaned.as_bytes()).map_err(err)?;
+        let b64_esc = b64_path.to_string_lossy().replace('\'', "''");
+        let png_esc = png_path.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \
+             $raw = [Convert]::FromBase64String([IO.File]::ReadAllText('{b64_esc}').Trim()); \
+             [IO.File]::WriteAllBytes('{png_esc}', $raw); \
+             $img = [System.Drawing.Image]::FromFile('{png_esc}'); \
+             try {{ [System.Windows.Forms.Clipboard]::SetImage($img) }} finally {{ $img.Dispose() }}"
+        );
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(err);
+        let _ = fs::remove_file(&b64_path);
+        let _ = fs::remove_file(&png_path);
+        let out = out?;
+        if !out.status.success() {
+            let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if msg.is_empty() {
+                "复制图片到剪贴板失败".into()
+            } else {
+                format!("复制图片到剪贴板失败：{msg}")
+            });
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = b64_png;
+        Ok(())
+    }
+}
+
 fn arg(a: &[Value], i: usize) -> Result<&str> {
     a.get(i)
         .and_then(Value::as_str)
@@ -1474,7 +1592,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.9");
+        println!("2.0.10");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
