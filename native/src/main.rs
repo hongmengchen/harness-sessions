@@ -1339,7 +1339,12 @@ impl Service {
                 copy_image_b64_to_clipboard(data)?;
                 Ok(json!(true))
             }
-            "open-project" => Ok(json!(true)),
+            "open-project" => {
+                let path = arg(args, 0)?;
+                let target = args.get(1).and_then(Value::as_str).unwrap_or("files");
+                open_project_target(path, target)?;
+                Ok(json!(true))
+            }
             "harness-open-link" => {
                 let href = arg(args, 0)?;
                 open_external_link(href)?;
@@ -1557,6 +1562,71 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+fn open_project_target(path: &str, target: &str) -> Result<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("项目路径为空".into());
+    }
+    let dir = Path::new(trimmed);
+    if !dir.is_dir() {
+        return Err(format!("项目目录不存在：{trimmed}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        match target {
+            "files" => {
+                Command::new("explorer.exe")
+                    .arg(dir)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("无法打开文件管理器：{e}"))?;
+                return Ok(());
+            }
+            "terminal" => {
+                let wt = Command::new("wt.exe")
+                    .args(["-d", trimmed])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+                if wt.is_err() {
+                    Command::new("cmd.exe")
+                        .args(["/c", "start", "", "/d", trimmed, "cmd.exe"])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|e| format!("无法打开终端：{e}"))?;
+                }
+                return Ok(());
+            }
+            "vscode" => {
+                Command::new("cmd.exe")
+                    .args(["/c", "code", trimmed])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("无法打开 VS Code：{e}"))?;
+                return Ok(());
+            }
+            _ => return Err(format!("不支持的打开方式：{target}")),
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = target;
+        Err("当前平台暂不支持此操作".into())
+    }
+}
+
 fn open_external_link(href: &str) -> Result<()> {
     let trimmed = href.trim();
     if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
@@ -1703,7 +1773,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.13");
+        println!("2.0.14");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
