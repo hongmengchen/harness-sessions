@@ -37,7 +37,7 @@ function blockAt(state,marker){
 }
 
 class NoteImage extends WidgetType {
-  constructor(src,alt,load){super();this.src=src;this.alt=alt;this.load=load}
+  constructor(src,alt,load,isReadOnly){super();this.src=src;this.alt=alt;this.load=load;this.isReadOnly=isReadOnly}
   eq(other){return other.src===this.src && other.alt===this.alt}
   toDOM(view){
     const container=document.createElement('span')
@@ -58,6 +58,7 @@ class NoteImage extends WidgetType {
     handle.title='拖拽等比例缩放'
     handle.setAttribute('aria-label','等比例缩放图片')
     handle.addEventListener('pointerdown',event=>{
+      if(this.isReadOnly())return
       event.preventDefault();event.stopPropagation()
       const startX=event.clientX
       const startW=container.getBoundingClientRect().width
@@ -90,7 +91,7 @@ class NoteImage extends WidgetType {
 }
 
 class NoteTask extends WidgetType {
-  constructor(from,checked,label,canSort,autoSort,block){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort;this.block=block}
+  constructor(from,checked,label,canSort,autoSort,block,isReadOnly){super();this.from=from;this.checked=checked;this.label=label;this.canSort=canSort;this.autoSort=autoSort;this.block=block;this.isReadOnly=isReadOnly}
   eq(other){return other.from===this.from&&other.checked===this.checked&&other.label===this.label&&other.canSort===this.canSort&&other.block?.block.mode===this.block?.block.mode&&other.block?.id===this.block?.id&&other.block?.first===this.block?.first&&other.block?.last===this.block?.last}
   toDOM(view){
     const wrapper=document.createElement('span');wrapper.className='cm-task-widget';wrapper.dataset.noteTaskItem=String(this.from)
@@ -117,6 +118,7 @@ class NoteTask extends WidgetType {
       select.addEventListener('mousedown',event=>event.stopPropagation())
       select.addEventListener('change',event=>{
         event.stopPropagation()
+        if(this.isReadOnly()){select.value=mode;return}
         const result=setBlockSort(view.state.doc.toString(),this.from,select.value)
         if(!result){select.value=mode;return}
         view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},userEvent:'input.format.task',annotations:isolateHistory.of('full')})
@@ -130,6 +132,7 @@ class NoteTask extends WidgetType {
     input.addEventListener('mousedown',event=>event.stopPropagation())
     input.addEventListener('click',event=>{
       event.stopPropagation()
+      if(this.isReadOnly()){event.preventDefault();input.checked=this.checked;return}
       const marker=view.state.sliceDoc(this.from,this.from+3)
       if(!/^\[[ xX]\]$/.test(marker))return
       const result=toggleTask(view.state.doc.toString(),this.from+1,this.autoSort())
@@ -147,7 +150,7 @@ class NoteTask extends WidgetType {
   ignoreEvent(){return false}
 }
 
-function liveExtensions(load,table,autoSort){
+function liveExtensions(load,table,autoSort,isReadOnly){
   // Keep the table surface so an in-progress cell can be committed on save.
   const tables={name:'session-note-tables',version:'1',extensions:[
     tableField,EditorView.atomicRanges.of(view=>view.state.field(tableField)),
@@ -175,7 +178,7 @@ function liveExtensions(load,table,autoSort){
         const line=ctx.state.doc.lineAt(ctx.to)
         const label=ctx.state.sliceDoc(ctx.to,line.to).trim().slice(0,240)
         const spaceFollows=ctx.state.doc.sliceString(ctx.to,ctx.to+1)===' '
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort,blockAt(ctx.state,ctx.from))}),
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteTask(ctx.from,checked,label,sortable(ctx.state,ctx.from),autoSort,blockAt(ctx.state,ctx.from),isReadOnly)}),
           ...(spaceFollows?{atomicTo:ctx.to+1}:{})}
       },
       Image:ctx=>{
@@ -183,7 +186,7 @@ function liveExtensions(load,table,autoSort){
         if(!url)return {paint:'none'}
         const src=ctx.state.sliceDoc(url.from,url.to)
         const alt=label?ctx.state.sliceDoc(label.from+1,label.to-1):''
-        return {paint:'widget',deco:Decoration.replace({widget:new NoteImage(src,alt,load)})}
+        return {paint:'widget',deco:Decoration.replace({widget:new NoteImage(src,alt,load,isReadOnly)})}
       }
     })
   ]
@@ -199,18 +202,19 @@ function syncDocument(view, next){
   view.dispatch({changes:{from,to:oldEnd,insert:next.slice(from,newEnd)},annotations:Transaction.addToHistory.of(false)})
 }
 
-export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset,editorRef}){
+export function NoteEditor({value,readValue,mode,readOnly=false,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset,editorRef}){
   const parent=useRef(null)
   const latest=useRef({})
-  latest.current={readValue,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset}
+  latest.current={readValue,readOnly,autoSort,onChange,onSave,onBlur,onImage,onTableChange,onComposition,loadAsset}
   const modes=useRef(new Compartment())
+  const roCompartment=useRef(new Compartment())
   const viewRef=useRef(null)
   const table=useRef(null)
   if(!table.current)table.current=new InlineCellSurface()
   const extensions=useRef(null)
   if(!extensions.current){
     extensions.current={
-      live:liveExtensions(src=>latest.current.loadAsset(src),table.current,()=>latest.current.autoSort===true),
+      live:liveExtensions(src=>latest.current.loadAsset(src),table.current,()=>latest.current.autoSort===true,()=>latest.current.readOnly===true),
       source:[markdown({base:markdownLanguage}),keymap.of([...defaultKeymap,...historyKeymap])]
     }
   }
@@ -222,14 +226,17 @@ export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur
         placeholder('记录决定、下一步或暂缓原因…\n\n输入 - [ ] 添加待办，或粘贴截图'),
         EditorView.contentAttributes.of({'aria-label':'Markdown 笔记',spellcheck:'false'}),
         modes.current.of(extensions.current[mode]),
-        Prec.highest(keymap.of([{key:'Mod-s',preventDefault:true,run:()=>{latest.current.onSave();return true}}])),
+        roCompartment.current.of([EditorState.readOnly.of(readOnly),EditorView.editable.of(!readOnly)]),
+        Prec.highest(keymap.of([{key:'Mod-s',preventDefault:true,run:()=>{if(!latest.current.readOnly)latest.current.onSave();return true}}])),
         EditorView.domEventHandlers({
           paste(event){
+            if(latest.current.readOnly)return false
             const image=Array.from(event.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'))
             if(!image)return false
             event.preventDefault();latest.current.onImage(image);return true
           },
           drop(event){
+            if(latest.current.readOnly)return false
             const image=Array.from(event.dataTransfer?.files||[]).find(f=>f.type.startsWith('image/'))
             if(!image)return false
             event.preventDefault();latest.current.onImage(image);return true
@@ -271,7 +278,7 @@ export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur
     view.dom.addEventListener('mouseover',hover);view.dom.addEventListener('mouseleave',leave)
     const disposeSort=installTaskSorting(parent.current,{
       read:()=>view.state.doc.toString(),
-      apply:result=>{view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},selection:{anchor:result.marker},userEvent:'input.move',annotations:isolateHistory.of('full')});view.focus()},
+      apply:result=>{if(latest.current.readOnly)return;view.dispatch({changes:{from:result.from,to:result.to,insert:result.insert},selection:{anchor:result.marker},userEvent:'input.move',annotations:isolateHistory.of('full')});view.focus()},
       rect:(row,handle,el)=>{
         const base=el.getBoundingClientRect(),first=view.coordsAtPos(row.at),last=view.coordsAtPos(row.end,-1)
         return first&&last?{left:base.left,right:base.right,top:first.top,bottom:last.bottom}:base
@@ -286,8 +293,14 @@ export function NoteEditor({value,readValue,mode,autoSort,onChange,onSave,onBlur
   useLayoutEffect(()=>{
     viewRef.current?.dispatch({effects:modes.current.reconfigure(extensions.current[mode])})
   },[mode])
-  return <div ref={parent} className="note-editor" onBlur={()=>latest.current.onBlur()}
+  useLayoutEffect(()=>{
+    const view=viewRef.current
+    if(!view)return
+    if(readOnly)view.commitNoteTable?.(false)
+    view.dispatch({effects:roCompartment.current.reconfigure([EditorState.readOnly.of(readOnly),EditorView.editable.of(!readOnly)])})
+  },[readOnly])
+  return <div ref={parent} className="note-editor" data-readonly={readOnly?'true':'false'} onBlur={()=>latest.current.onBlur()}
     onCompositionStartCapture={()=>latest.current.onComposition(true)}
     onCompositionEndCapture={()=>latest.current.onComposition(false)}
-    onInputCapture={e=>{if(e.target.closest?.('.cm-tablev2-editing [contenteditable]'))latest.current.onTableChange()}}/>
+    onInputCapture={e=>{if(!latest.current.readOnly&&e.target.closest?.('.cm-tablev2-editing [contenteditable]'))latest.current.onTableChange()}}/>
 }

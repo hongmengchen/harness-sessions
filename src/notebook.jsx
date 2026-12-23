@@ -302,7 +302,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const key=session.key
   const [note,setNote]=useState(null)
   const [body,display]=useState('')
-  const [edit,editing]=useState(false)
+  const [edit,editing]=useState(()=>localStorage.getItem('note.readMode')!=='true')
   const [source,showSource]=useState(false)
   const [error,report]=useState('')
   const [saving,status]=useState(false)
@@ -416,15 +416,14 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     if(!capture||!note||state.current.last===capture)return
     state.current.last=capture
     change([state.current.text.trimEnd(),capture.text].filter(Boolean).join('\n\n')+'\n')
-    editing(false)
-    requestAnimationFrame(()=>panel.current?.lastElementChild?.scrollIntoView({block:'nearest'}))
+    requestAnimationFrame(()=>input.current?.scrollDOM?.scrollTo({top:input.current.scrollDOM.scrollHeight,behavior:'smooth'}))
   },[capture,note])
   useEffect(()=>{
     if(!focus||!note||state.current.focus===focus||tab!=='note')return
     state.current.focus=focus
-    editing(false)
     requestAnimationFrame(()=>{
-      const el=panel.current?.querySelector('[data-task="'+focus.pos+'"]')||panel.current?.querySelector('[data-done="false"]')
+      const root=input.current?.dom||panel.current
+      const el=root?.querySelector('[data-note-task-item="'+focus.pos+'"]')||root?.querySelector('[data-task="'+focus.pos+'"]')
       if(!el)return
       el.scrollIntoView({block:'center'})
       el.querySelector('input')?.focus({preventScroll:true})
@@ -491,25 +490,10 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     panel.current.focus({preventScroll:true})
   }
   function switchView(next,focusEditor=false){
-    const old=edit?input.current?.scrollDOM:panel.current
-    if(old)viewScroll.current=old.scrollTop/Math.max(1,old.scrollHeight-old.clientHeight)
-    flush();editing(next)
-    const request=state.current.viewRequest=(state.current.viewRequest||0)+1
-    let attempts=0
-    function restore(){
-      if(!state.current.alive||request!==state.current.viewRequest)return
-      const target=next?input.current?.scrollDOM:panel.current
-      if(!target&&++attempts<90){requestAnimationFrame(restore);return}
-      if(target)target.scrollTop=viewScroll.current*Math.max(0,target.scrollHeight-target.clientHeight)
-      if(focusEditor){
-        if(next){
-          const saved=readCaret.current
-          if(saved?.key===key&&saved.body===state.current.text)input.current?.dispatch({selection:{anchor:saved.at},scrollIntoView:true})
-          readCaret.current=null;showCaret(null);input.current?.focus()
-        }else target?.focus()
-      }
-    }
-    requestAnimationFrame(()=>requestAnimationFrame(restore))
+    flush()
+    editing(next)
+    try{localStorage.setItem('note.readMode',next?'false':'true')}catch{}
+    if(focusEditor&&next)requestAnimationFrame(()=>input.current?.focus())
   }
   function selectTab(next){
     if(tab==='note'&&next!=='note')flush()
@@ -576,25 +560,22 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     <section id="note-panel-note" role="tabpanel" aria-labelledby="note-tab-note" className="notebook-content" hidden={tab!=='note'}>
       {note&&<>
         <div className="note-tools">
-          <span>{items.length?'已完成 '+done+' / '+items.length:'Markdown'}</span>
+          <span>{items.length?'已完成 '+done+' / '+items.length:(edit?'实时编辑':'阅读模式')}</span>
           <input hidden ref={file} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{attach(e.target.files[0]);e.target.value=''}}/>
-          <button title="添加图片" onClick={()=>file.current.click()}><ImagePlus size={16}/></button>
-          <button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>
-          {!edit&&lastSort?.after===body&&<button title="撤销最近一次排序" onClick={()=>{change(lastSort.before);rememberSort(null)}}>撤销排序</button>}
-          <button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>
-          {edit&&<button title={source?'切换到实时编辑':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
-          <button title={edit?'阅读（Ctrl+Enter）':'编辑（Ctrl+Enter）'} onClick={()=>switchView(!edit,!edit)}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读':'编辑'}</button>
+          {edit&&<button title="添加图片" onClick={()=>file.current.click()}><ImagePlus size={16}/></button>}
+          {edit&&<button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>}
+          {edit&&<button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>}
+          {edit&&<button title={source?'切换到实时预览':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
+          <button title="阅读模式（只读，不可修改笔记或勾选待办）" aria-pressed={!edit} onClick={()=>switchView(!edit,edit===false)}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读模式':'退出阅读'}</button>
         </div>
         {!!items.length&&<progress value={done} max={items.length}/>}
-        {edit?<React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开编辑器…</div>}>
-          <NoteEditor key={assetScope} value={body} readValue={()=>state.current.text} mode={source?'source':'live'} autoSort={autoSort} editorRef={input}
+        <React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开笔记…</div>}>
+          <NoteEditor key={assetScope} value={body} readValue={()=>state.current.text} mode={source&&edit?'source':'live'} readOnly={!edit} autoSort={autoSort} editorRef={input}
             onChange={change} onSave={flush} onBlur={flush} onImage={attach} onTableChange={tableChanged}
             onComposition={active=>{state.current.composing=active}} loadAsset={src=>call('asset',session,{src})}/>
-        </React.Suspense>:
-          <div ref={panel} className="note-scroll" tabIndex={0} aria-label="笔记内容" onMouseUp={placeReadCaret} onBlur={()=>showCaret(null)}>{body.trim()?<Preview {...{session,body,items,change,jump,autoSort,assetScope}} owner={note.meta?.provider?note.meta:session} onSort={(before,after)=>rememberSort({before,after})}/>:
-            <button className="note-empty" onClick={()=>editing(true)}><NotebookPen size={21}/>记下下次从哪里继续<small>摘录消息，或在这里写下决定和待办</small></button>}{caretStyle&&<span className="note-read-caret" data-note-caret aria-hidden="true" style={caretStyle}/>}</div>}
-        <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':body?'已保存到本机':'仅保存在本机'}
-          {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读 · F6 切换区域</span>:!items.length&&body.trim()?<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>:<span>Ctrl + Enter 编辑 · F6 切换区域</span>}
+        </React.Suspense>
+        <footer>{saving?<><RefreshCw className="spin" size={12}/>正在保存</>:error?'请检查笔记':!edit?'阅读模式（只读）':body?'已保存到本机':'仅保存在本机'}
+          {edit?<span>Ctrl + S 保存 · Ctrl + Enter 阅读 · F6 切换区域</span>:!items.length&&body.trim()?<button disabled={note.reviewed||saving} onClick={review}><Check size={13}/>{note.reviewed?'已阅':'标记已阅'}</button>:<span>Ctrl + Enter 退出阅读 · F6 切换区域</span>}
         </footer>
       </>}
     </section>
