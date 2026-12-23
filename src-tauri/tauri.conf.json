@@ -1,6 +1,6 @@
 {
   "productName": "Harness Sessions 2",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "identifier": "com.hongmengchen.v2.harness-sessions",
   "build": {
     "frontendDist": "generated/web"
@@ -15,7 +15,8 @@
         "height": 820,
         "minWidth": 860,
         "minHeight": 560,
-        "visible": true
+        "visible": true,
+        "dragDropEnabled": false
       }
     ],
     "security": {

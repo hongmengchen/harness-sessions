@@ -14,6 +14,12 @@ import './notebook.css'
 const NoteEditor=React.lazy(()=>import('./note-editor.jsx').then(m=>({default:m.NoteEditor})))
 export const Markers=React.createContext({})
 export const SESSION_DRAG_TYPE='application/x-harness-session'
+let activeSessionDrag=null
+export function setSessionDrag(value){activeSessionDrag=value||null}
+export function isSessionDragEvent(e){
+  if(activeSessionDrag)return true
+  return Array.from(e.dataTransfer?.types||[]).some(t=>String(t).toLowerCase()===SESSION_DRAG_TYPE)
+}
 const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
 const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
 const pending=new Map()
@@ -492,16 +498,22 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     else return
     e.preventDefault();selectTab(next);requestAnimationFrame(()=>tabButtons.current[next]?.focus())
   }
-  const isSessionDrag=e=>Array.from(e.dataTransfer?.types||[]).includes(SESSION_DRAG_TYPE)
+  const isSessionDrag=isSessionDragEvent
   return <aside className="notebook" hidden={!tab} style={{'--note-width':width+'px'}} aria-label="会话侧栏" onContextMenuCapture={imageMenu.open}
     onDragEnter={e=>{if(isSessionDrag(e)){e.preventDefault();dragDepth.current++;setDragging(true);if(tab!=='links')selectTab('links')}}}
-    onDragOver={e=>{if(isSessionDrag(e)){e.preventDefault();e.dataTransfer.dropEffect='link'}}}
+    onDragOver={e=>{if(isSessionDrag(e)){e.preventDefault();if(e.dataTransfer)e.dataTransfer.dropEffect='link'}}}
     onDragLeave={e=>{if(isSessionDrag(e)&&--dragDepth.current<=0){dragDepth.current=0;setDragging(false)}}}
     onDrop={e=>{
       if(!isSessionDrag(e))return
       e.preventDefault();dragDepth.current=0;setDragging(false)
-      try{const text=e.dataTransfer.getData(SESSION_DRAG_TYPE);if(text.length>4096)throw Error();const value=JSON.parse(text);if(!value||typeof value!=='object')throw Error();setDropped(value)}
-      catch{setDropped({})}
+      const fallback=activeSessionDrag;activeSessionDrag=null
+      try{
+        const text=e.dataTransfer?.getData(SESSION_DRAG_TYPE)||''
+        if(text){if(text.length>4096)throw Error();const value=JSON.parse(text);if(!value||typeof value!=='object')throw Error();setDropped(value)}
+        else if(fallback){setDropped(fallback)}
+        else{throw Error()}
+      }
+      catch{setDropped(fallback||{})}
     }}
     onKeyDownCapture={e=>{
       if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return

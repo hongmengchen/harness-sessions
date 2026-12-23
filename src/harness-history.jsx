@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
 import { CirclePause, Archive, ArchiveRestore, Trash2, Clock3, Folders, BarChart3, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Search, Settings2 } from 'lucide-react'
-import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, useNotebooks } from './notebook.jsx'
+import { Notebook, Markers, NoteResults, SESSION_DRAG_TYPE, isSessionDragEvent, setSessionDrag, useNotebooks } from './notebook.jsx'
 import { pinnedNoteSessions } from './note-pins.mjs'
 import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
@@ -286,7 +286,7 @@ function SessionReader({ session, finalOnly, onModeChange, focus, revision, auto
           </details>
           <button ref={collapseContent} title="收起会话内容" aria-label="收起会话内容" aria-controls="session-content" aria-expanded={contentVisible} onClick={hideContent}><PanelLeftClose size={16}/></button>
           <button ref={toggle} title="笔记与详情" aria-description="F6 切换区域，Ctrl+Enter 编辑笔记" aria-expanded={!!tab}
-            onDragOver={e=>{if(Array.from(e.dataTransfer.types).includes(SESSION_DRAG_TYPE)){e.preventDefault();if(!tab)setTab('links')}}}
+            onDragOver={e=>{if(isSessionDragEvent(e)){e.preventDefault();if(!tab)setTab('links')}}}
             onClick={()=>setTab(tab?'':'note')}><PanelRight size={16}/>{!!markers[session.key]?.count&&<b>{markers[session.key].count}</b>}</button>
         </div>
       </div>
@@ -359,8 +359,8 @@ function SessionRow({ session, selected, selectSession, project }) {
   const shared=marker?.sessions.length>1
   const noteLabel=marker&&[(shared?'共享笔记：'+marker.sessions.slice(0,3).map(s=>s.title||'未命名会话').join('、')+(marker.sessions.length>3?'等 '+marker.sessions.length+' 个会话':''):'有笔记'),marker.count?marker.count+' 项待办':'无未完成待办'].join(' · ')
   return <button className={'session-row'+(dragging?' is-dragging':'')} draggable
-    onDragStart={e=>{e.dataTransfer.effectAllowed='link';e.dataTransfer.setData(SESSION_DRAG_TYPE,JSON.stringify({provider:session.provider,id:session.id}));setDragging(true)}}
-    onDragEnd={()=>setDragging(false)} aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
+    onDragStart={e=>{const payload={provider:session.provider,id:session.id};setSessionDrag(payload);e.dataTransfer.effectAllowed='link';e.dataTransfer.setData(SESSION_DRAG_TYPE,JSON.stringify(payload));e.dataTransfer.setData('text/plain',session.title||session.id);setDragging(true)}}
+    onDragEnd={()=>{setSessionDrag(null);setDragging(false)}} aria-current={selected?.key === session.key ? 'true' : undefined} onClick={() => selectSession(session.key)} title={`${session.title}\n${info}\n可拖至右侧关联笔记`}>
     <AgentLogo id={session.provider} name={session.providerName}/>
     <span className="session-subject"><strong>{session.title}</strong>{project && <small>{project}</small>}</span>
     {marker&&<span className="note-badge" style={{'--note-hue':marker.hue}} aria-label={noteLabel} title={noteLabel}>

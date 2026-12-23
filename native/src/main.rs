@@ -1167,7 +1167,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.4");
+        println!("2.0.5");
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
