@@ -1,0 +1,4 @@
+# Synthetic home paths used in the diagnostics redaction regression test.
+text:C:\Users\example
+text:c:/users/EXAMPLE
+text:/home/example

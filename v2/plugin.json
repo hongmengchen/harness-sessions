@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "protocol": 2,
   "engines": {
     "harnessDesk": "^2.0.0"
@@ -55,7 +55,11 @@
     "session.reminder",
     "antigravity-hooks",
     "session.announced",
-    "open-project"
+    "open-project",
+    "note-history",
+    "auto-hide",
+    "log-level",
+    "diagnostics"
   ],
   "permissions": [
     "history",
@@ -81,7 +85,10 @@
       "notebook",
       "antigravity-hooks",
       "session.announced",
-      "session.reminder"
+      "session.reminder",
+      "note-history",
+      "auto-hide",
+      "log-level"
     ],
     "events": [
       "project"

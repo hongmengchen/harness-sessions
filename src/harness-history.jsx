@@ -356,7 +356,7 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
   const time = Number.isFinite(session.updatedAt) && session.updatedAt > 0 && session.updatedAt <= 8640000000000000 ? dateFormat.format(session.updatedAt) : ''
   const relation = session.parentId ? (session.relationKind==='child' ? '子会话' : '侧边聊天') : ''
   const modelLabel = typeof session.model === 'string' && session.model.trim() ? session.model.trim().split('/').pop() : ''
-  const subtitle = [project, modelLabel].filter(Boolean).join(' · ')
+  const subtitle = [session.hiddenReason, project, modelLabel].filter(Boolean).join(' · ')
   const info = [session.providerName, modelLabel && `模型: ${session.model}`, relation, time, session.archived && '已归档'].filter(Boolean).join(' · ')
   const shared=marker?.sessions.length>1
   const noteLabel=marker&&[(shared?'共享笔记：'+marker.sessions.slice(0,3).map(s=>s.title||'未命名会话').join('、')+(marker.sessions.length>3?'等 '+marker.sessions.length+' 个会话':''):'有笔记'),marker.count?marker.count+' 项待办':'无未完成待办'].join(' · ')
@@ -403,6 +403,37 @@ export function HarnessHistory() {
   const [archived, setArchived] = useState(false)
   const [hiddenView, setHiddenView] = useState(false)
   const [hiddenKeys, setHiddenKeys] = useState(() => new Set())
+  const [autoHide,setAutoHide]=useState(null)
+  const [logLevel,setLogLevel]=useState(null)
+  const [diagnosticsStatus,setDiagnosticsStatus]=useState('')
+  function hiddenReason(session){
+    const reasons=[]
+    if(hiddenKeys.has(session.key))reasons.push('手动隐藏')
+    if(autoHide?.subSessions&&(session.parentId||session.attachedToThreadId))reasons.push('子会话')
+    if(autoHide?.empty&&session.empty===true)reasons.push('空会话')
+    return reasons.join(' · ')
+  }
+  async function changeAutoHide(key,value){
+    setSettingBusy(true);setSettingError('')
+    try{setAutoHide(await window.desk.invoke('auto-hide',{...autoHide,[key]:value}))}
+    catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
+  async function changeLogLevel(value){
+    setSettingBusy(true);setSettingError('')
+    try{setLogLevel(await window.desk.invoke('log-level',value))}
+    catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
+  async function copyDiagnostics(){
+    setSettingBusy(true);setSettingError('');setDiagnosticsStatus('')
+    try{
+      const data=await window.desk.invoke('diagnostics')
+      await api.copyRef(JSON.stringify(data,null,2))
+      setDiagnosticsStatus('诊断信息已复制')
+    }catch(e){setSettingError(ipcMessage(e))}
+    finally{setSettingBusy(false)}
+  }
   const [contextMenu, setContextMenu] = useState(null)
   const [notice, setNotice] = useState('')
   useEffect(() => {
@@ -410,6 +441,8 @@ export function HarnessHistory() {
     window.desk.invoke('hidden-sessions').then(list => {
       if (active && Array.isArray(list)) setHiddenKeys(new Set(list))
     }).catch(() => {})
+    window.desk.invoke('auto-hide').then(value=>{if(active)setAutoHide(value)}).catch(()=>{})
+    window.desk.invoke('log-level').then(value=>{if(active)setLogLevel(value)}).catch(()=>{})
     return () => { active = false }
   }, [])
   useEffect(() => {
@@ -428,7 +461,8 @@ export function HarnessHistory() {
       const list = await window.desk.invoke('hidden-sessions', action, session.key)
       if (Array.isArray(list)) setHiddenKeys(new Set(list))
       if (action === 'hide' && selectedKey === session.key) setSelectedKey('')
-      setNotice(action === 'hide' ? '已隐藏会话，可在「已隐藏」列表中恢复。' : '已重新显示该会话。')
+      const autoHidden=autoHide?.subSessions&&(session.parentId||session.attachedToThreadId)||autoHide?.empty&&session.empty===true
+      setNotice(action === 'hide' ? '已隐藏会话，可在「已隐藏」列表中恢复。' : autoHidden ? '已取消手动隐藏，自动隐藏规则仍生效。' : '已重新显示该会话。')
     } catch (e) { setError(ipcMessage(e)) }
   }
   function openSessionMenu(session, x, y) {
@@ -716,9 +750,10 @@ export function HarnessHistory() {
         ...session, provider: entry.id, providerName: entry.name, key: entry.id + ':' + session.id
       }))
     }).filter(s => !scoped || scopedProjects.has(s.projectId) || inScope(s.workspace) || inScope(s.mainRoot) || s.roots?.some(inScope))
-      .filter(s => hiddenView ? hiddenKeys.has(s.key) : !hiddenKeys.has(s.key))
+      .map(s=>({...s,hiddenReason:hiddenReason(s)}))
+      .filter(s => hiddenView ? !!s.hiddenReason : !s.hiddenReason)
       .sort((a, b) => b.updatedAt - a.updatedAt)
-  }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects, hiddenView, hiddenKeys])
+  }, [catalog, latestCodex, currentSearch, provider, scope, scoped, projects, hiddenView, hiddenKeys, autoHide])
   const candidateSessions=useMemo(()=>[...new Map([...catalog.providers.flatMap(entry=>mergeSessions(entry.sessions,entry.id==='codex'?latestCodex?.sessions||[]:[])
     .map(session=>({...session,provider:entry.id,providerName:entry.name,key:entry.id+':'+session.id}))),...sessions].map(session=>[session.key,session])).values()],[catalog.providers,latestCodex,sessions])
   async function searchSessions(term,cursors){
@@ -941,6 +976,17 @@ export function HarnessHistory() {
                     <input type="checkbox" role="switch" aria-label="共享笔记只置顶一个会话" checked={notePin.onePerNote} disabled={settingBusy} onChange={e=>changeNotePin('onePerNote',e.target.checked)}/>
                   </label>
                 </div>}
+                {autoHide&&<>
+                  <label><span>自动隐藏子会话和侧边聊天</span><input type="checkbox" role="switch" checked={autoHide.subSessions} disabled={settingBusy} onChange={e=>changeAutoHide('subSessions',e.target.checked)}/></label>
+                  <label><span>自动隐藏空会话</span><input type="checkbox" role="switch" checked={autoHide.empty} disabled={settingBusy} onChange={e=>changeAutoHide('empty',e.target.checked)}/></label>
+                </>}
+                {logLevel&&<>
+                  <label><span>日志级别</span><select value={logLevel} disabled={settingBusy} onChange={e=>changeLogLevel(e.target.value)}>
+                    <option value="info">信息</option><option value="warn">警告</option><option value="error">错误</option>
+                  </select></label>
+                  <button className="copy-session-diagnostics" type="button" disabled={settingBusy} onClick={copyDiagnostics}>复制诊断信息</button>
+                </>}
+                {diagnosticsStatus&&<div role="status">{diagnosticsStatus}</div>}
                 {settingError&&<p role="alert">{settingError}</p>}
               </div>
             </details></div>

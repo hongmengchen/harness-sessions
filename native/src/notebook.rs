@@ -6,11 +6,18 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::UNIX_EPOCH,
 };
 
 const LIMIT: usize = 1024 * 1024;
 const MAX_IMAGE: usize = 8 * LIMIT;
+/// Snapshots kept per note.
+const HISTORY_MAX: usize = 20;
+/// Minimum distance between two automatic snapshots of the same note.
+const HISTORY_GAP_MS: u64 = 2 * 60 * 1000;
+const HISTORY_DIR: &str = ".history";
+const PREVIEW_CHARS: usize = 80;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct NoteMeta {
@@ -132,20 +139,170 @@ fn read_text_opt(file: &Path, max: usize) -> Result<String> {
     fs::read_to_string(file).map_err(|e| e.to_string())
 }
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to a sibling temp file, flush it to disk, then rename over `file`.
+/// A crash or a concurrent reader therefore sees either the old or the new content, never a torn file.
 fn atomic_bytes(file: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
     let parent = file.parent().ok_or("笔记目录不可用")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let tmp = parent.join(format!(
-        ".{}.tmp-{}",
+        ".{}.tmp-{}-{}",
         file.file_name().and_then(|x| x.to_str()).unwrap_or("note"),
-        std::process::id()
+        std::process::id(),
+        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    if let Err(e) = fs::rename(&tmp, file) {
+    let written = (|| -> std::io::Result<()> {
+        let mut f = fs::File::create_new(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    Ok(())
+    // Antivirus / indexers may briefly lock the destination on Windows.
+    let mut last = None;
+    for attempt in 0..4 {
+        match fs::rename(&tmp, file) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last = Some(e);
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last.map(|e| e.to_string()).unwrap_or_default())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug)]
+struct Snapshot {
+    id: String,
+    ts: u64,
+    size: u64,
+}
+
+fn snapshot_name_ok(id: &str) -> bool {
+    // `<13-digit ms timestamp>-<16 hex>.md`
+    let Some(stem) = id.strip_suffix(".md") else {
+        return false;
+    };
+    let Some((ts, hash)) = stem.split_once('-') else {
+        return false;
+    };
+    ts.len() == 13
+        && ts.bytes().all(|b| b.is_ascii_digit())
+        && hash.len() == 16
+        && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Snapshots of one note, newest first.
+fn list_snapshots(sub: &Path) -> Vec<Snapshot> {
+    let mut out = Vec::new();
+    let history = sub.join(HISTORY_DIR);
+    if !fs::symlink_metadata(&history).is_ok_and(|meta| meta.is_dir()) { return out; }
+    let Ok(rd) = fs::read_dir(history) else {
+        return out;
+    };
+    for entry in rd.flatten() {
+        let id = entry.file_name().to_string_lossy().to_string();
+        if !snapshot_name_ok(&id) {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        out.push(Snapshot {
+            ts: id[..13].parse().unwrap_or(0),
+            size: meta.len(),
+            id,
+        });
+    }
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out
+}
+
+/// Keep a copy of `body` (the content about to be replaced) in `<note>/.history`.
+/// Automatic snapshots are skipped when the newest one is younger than `HISTORY_GAP_MS`;
+/// `force` (used before a restore) ignores that throttle. Identical content is never stored twice.
+/// Returns whether a snapshot file was written.
+fn snapshot_note(sub: &Path, body: &str, force: bool, now: u64) -> Result<bool> {
+    if !force && body.trim().is_empty() {
+        return Ok(false);
+    }
+    let history = sub.join(HISTORY_DIR);
+    match fs::symlink_metadata(&history) {
+        Ok(meta) if !meta.is_dir() => return Err("历史目录不可用".into()),
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {},
+    }
+    let snaps = list_snapshots(sub);
+    if !force {
+        if let Some(latest) = snaps.first() {
+            if now.saturating_sub(latest.ts) < HISTORY_GAP_MS {
+                return Ok(false);
+            }
+        }
+    }
+    let hash = sha256_hex(body.as_bytes());
+    let tag = &hash[..16];
+    if snaps.iter().any(|s| s.id[14..30] == *tag) {
+        return Ok(false);
+    }
+    // Never reuse the name of an existing snapshot (clock skew / same millisecond).
+    let mut ts = now;
+    if let Some(latest) = snaps.first() {
+        ts = ts.max(latest.ts + 1);
+    }
+    atomic_bytes(
+        &sub.join(HISTORY_DIR).join(format!("{ts:013}-{tag}.md")),
+        body.as_bytes(),
+    )?;
+    for old in list_snapshots(sub).into_iter().skip(HISTORY_MAX) {
+        let _ = fs::remove_file(sub.join(HISTORY_DIR).join(old.id));
+    }
+    Ok(true)
+}
+
+fn read_snapshot(sub: &Path, id: &str) -> Result<String> {
+    let history = sub.join(HISTORY_DIR);
+    let file = history.join(id);
+    if !fs::symlink_metadata(history).is_ok_and(|meta| meta.is_dir())
+        || !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+        return Err("历史版本已不存在".into());
+    }
+    read_text_opt(&file, LIMIT)
+}
+
+fn snapshot_preview(sub: &Path, id: &str) -> String {
+    use std::io::Read;
+    let file = sub.join(HISTORY_DIR).join(id);
+    if !fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) { return String::new(); }
+    let Ok(f) = fs::File::open(file) else {
+        return String::new();
+    };
+    let mut buf = Vec::new();
+    let _ = f.take(4096).read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(PREVIEW_CHARS)
+        .collect()
 }
 
 fn mtime_ms(file: &Path) -> u64 {
@@ -413,11 +570,97 @@ impl Notebook {
         Ok(Value::Array(rows.into_iter().map(|(_, v)| v).collect()))
     }
 
+    fn lock_writes(&self) -> Result<fs::File> {
+        fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
+        let lock = fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .open(self.root.join(".write.lock")).map_err(|e| e.to_string())?;
+        lock.lock().map_err(|e| e.to_string())?;
+        Ok(lock)
+    }
+
+    /// `note-history` IPC: `[action, session, data]` with action `list` | `read` | `restore`.
+    /// Listing and reading never write; `restore` snapshots the current text first.
+    pub fn history(&self, args: &[Value]) -> Result<Value> {
+        let action = args.first().and_then(Value::as_str).unwrap_or("");
+        let session = args.get(1).unwrap_or(&Value::Null);
+        let data = args.get(2).unwrap_or(&Value::Null);
+        let _write_guard = if action == "restore" { Some(self.lock_writes()?) } else { None };
+        let ident = extract_identity(session)?;
+        let own_key = session_key(&ident.provider, &ident.id)?;
+        let (_, by_id, by_owner) = self.load_links()?;
+        let owner = by_id
+            .get(&own_key)
+            .map(|e| e.owner.clone())
+            .unwrap_or_else(|| own_key.clone());
+        if let Some(req) = data.get("noteId").and_then(Value::as_str) {
+            if !req.is_empty() && req != owner {
+                return Err("笔记关联已变化，请保留草稿并重新加载".into());
+            }
+        }
+        let sub = self.root.join(&owner);
+        let snapshot_id = || -> Result<String> {
+            let id = data.get("id").and_then(Value::as_str).unwrap_or("");
+            if snapshot_name_ok(id) {
+                Ok(id.to_string())
+            } else {
+                Err("历史版本无效".into())
+            }
+        };
+        match action {
+            "list" => {
+                let rows: Vec<Value> = list_snapshots(&sub)
+                    .into_iter()
+                    .map(|s| {
+                        json!({
+                            "id": s.id,
+                            "ts": s.ts,
+                            "size": s.size,
+                            "preview": snapshot_preview(&sub, &s.id),
+                        })
+                    })
+                    .collect();
+                Ok(Value::Array(rows))
+            }
+            "read" => {
+                let id = snapshot_id()?;
+                let body = read_snapshot(&sub, &id)?;
+                Ok(json!({"id": id, "ts": id[..13].parse::<u64>().unwrap_or(0), "size": body.len(), "body": body}))
+            }
+            "restore" => {
+                let id = snapshot_id()?;
+                let (cur_body, _meta, cur_rev, _, _) = self.load_note(&sub)?;
+                let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
+                if cur_rev != req_rev {
+                    return Err("笔记已在其他窗口修改，请保留草稿并重新加载".into());
+                }
+                let body = read_snapshot(&sub, &id)?;
+                if body != cur_body {
+                    snapshot_note(&sub, &cur_body, true, now_ms())?;
+                    atomic_bytes(&sub.join("note.md"), body.as_bytes())?;
+                }
+                let (body, meta, revision, items, reviewed) = self.load_note(&sub)?;
+                let effective = if meta.provider.is_empty() { ident } else { meta };
+                let sessions = Self::members(&owner, &effective, &by_id, &by_owner);
+                Ok(json!({
+                    "body": body,
+                    "meta": effective,
+                    "revision": revision,
+                    "items": items,
+                    "reviewed": reviewed,
+                    "noteId": owner,
+                    "sessions": sessions,
+                }))
+            }
+            _ => Err("历史版本操作无效".into()),
+        }
+    }
+
     pub fn handle(&self, args: &[Value]) -> Result<Value> {
         let action = args.first().and_then(Value::as_str).unwrap_or("");
         let session = args.get(1).unwrap_or(&Value::Null);
         let data = args.get(2).unwrap_or(&Value::Null);
 
+        let _write_guard = if matches!(action, "announced" | "save" | "toggle" | "review" | "image" | "link" | "unlink") { Some(self.lock_writes()?) } else { None };
         if action == "list" {
             let query = data.get("query").and_then(Value::as_str).unwrap_or("");
             return self.list(query);
@@ -541,6 +784,9 @@ impl Notebook {
                 } else {
                     cur_meta
                 };
+                if next_body != cur_body {
+                    snapshot_note(&sub, &cur_body, false, now_ms())?;
+                }
                 if action == "review" {
                     next_meta.reviewed = Some(cur_rev.clone());
                 }
@@ -716,6 +962,119 @@ mod tests {
         let toggled = toggle_task(body, items[0].pos).unwrap();
         let after = parse_checklist(&toggled);
         assert!(after[0].done);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "hs-notebook-{tag}-{}-{}",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn session() -> Value {
+        json!({"provider": "codex", "id": "session-one", "title": "demo", "workspace": ""})
+    }
+
+    fn save(nb: &Notebook, body: &str) -> Value {
+        let cur = nb.handle(&[json!("get"), session(), json!({})]).unwrap();
+        nb.handle(&[
+            json!("save"),
+            session(),
+            json!({"revision": cur["revision"], "body": body}),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn atomic_bytes_replaces_without_leftovers() {
+        let dir = temp_dir("atomic");
+        let file = dir.join("note.md");
+        atomic_bytes(&file, b"first").unwrap();
+        atomic_bytes(&file, b"second").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "second");
+        let names: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["note.md".to_string()], "no temp files may remain");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn history_prunes_dedupes_and_throttles() {
+        let dir = temp_dir("history");
+        let base = 1_700_000_000_000u64;
+        // Empty content is never stored.
+        assert!(!snapshot_note(&dir, "  \n", false, base).unwrap());
+        assert!(snapshot_note(&dir, "v0", false, base).unwrap());
+        // Inside the throttle window nothing is written ...
+        assert!(!snapshot_note(&dir, "v1", false, base + HISTORY_GAP_MS - 1).unwrap());
+        // ... unless forced; identical content is skipped even when forced.
+        assert!(snapshot_note(&dir, "v1", true, base + 1).unwrap());
+        assert!(!snapshot_note(&dir, "v1", true, base + 2).unwrap());
+        for i in 2..30u64 {
+            let text = format!("version {i}\nbody");
+            assert!(snapshot_note(&dir, &text, false, base + i * (HISTORY_GAP_MS + 1)).unwrap());
+        }
+        let snaps = list_snapshots(&dir);
+        assert_eq!(snaps.len(), HISTORY_MAX);
+        assert!(snaps.windows(2).all(|w| w[0].ts > w[1].ts), "newest first");
+        assert_eq!(snapshot_preview(&dir, &snaps[0].id), "version 29");
+        assert!(snaps.iter().all(|s| snapshot_name_ok(&s.id)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn note_history_list_read_restore_roundtrip() {
+        let dir = temp_dir("roundtrip");
+        let nb = Notebook::new(&dir);
+        save(&nb, "alpha\nline two");
+        save(&nb, "beta"); // snapshots "alpha..."
+        let latest = save(&nb, "gamma"); // within 2 minutes: no new snapshot
+        let list = nb.history(&[json!("list"), session(), json!({})]).unwrap();
+        let rows = list.as_array().unwrap();
+        assert_eq!(rows.len(), 1, "one snapshot per two minutes");
+        assert_eq!(rows[0]["preview"], "alpha");
+        assert_eq!(rows[0]["size"], "alpha\nline two".len());
+        let id = rows[0]["id"].as_str().unwrap().to_string();
+        let read = nb
+            .history(&[json!("read"), session(), json!({"id": id})])
+            .unwrap();
+        assert_eq!(read["body"], "alpha\nline two");
+        // Path traversal and foreign names are rejected.
+        assert!(nb
+            .history(&[json!("read"), session(), json!({"id": "../note.md"})])
+            .is_err());
+        // A stale revision must not clobber a newer note.
+        assert!(nb
+            .history(&[json!("restore"), session(), json!({"id": id, "revision": "stale"})])
+            .is_err());
+        let restored = nb
+            .history(&[
+                json!("restore"),
+                session(),
+                json!({"id": id, "revision": latest["revision"]}),
+            ])
+            .unwrap();
+        assert_eq!(restored["body"], "alpha\nline two");
+        // Restoring snapshotted the replaced text, so "gamma" can be brought back.
+        let after = nb.history(&[json!("list"), session(), json!({})]).unwrap();
+        let previews: Vec<&str> = after
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["preview"].as_str().unwrap())
+            .collect();
+        assert!(previews.contains(&"gamma"), "{previews:?}");
+        // The history folder does not leak into the note list or break `get`.
+        let notes = nb.handle(&[json!("list"), Value::Null, json!({})]).unwrap();
+        assert_eq!(notes.as_array().unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

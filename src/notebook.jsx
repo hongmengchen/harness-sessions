@@ -1,7 +1,7 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import {Check, Code2, GripVertical, ImagePlus, Link2, ListPlus, PanelLeftOpen, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
+import {Check, Code2, GripVertical, History, ImagePlus, Link2, ListPlus, PanelLeftOpen, PanelRightClose, PencilLine, NotebookPen, FileText, RefreshCw, Save, SlidersHorizontal} from 'lucide-react'
 import {checklist,normalize,setBlockSort,taskBlocks,toggleTask} from '../electron/note-markdown.mjs'
 import {installTaskSorting,sortableMarkers} from './task-sort.js'
 import {captureTaskMotion} from './note-motion.js'
@@ -298,6 +298,50 @@ function NoteLinks({session,note,candidates=[],searchSessions,openSession,prepar
   </section>
 }
 
+function NoteHistory({session,noteId,readOnly,onRestore,onClose}){
+  const [list,setList]=useState(null),[preview,setPreview]=useState(null)
+  const [busy,setBusy]=useState(true),[error,setError]=useState(''),[confirm,setConfirm]=useState(false)
+  const close=useRef(null)
+  useEffect(()=>{
+    let active=true
+    close.current?.focus()
+    window.desk.invoke('note-history','list',identity(session),{noteId}).then(value=>{
+      if(active)setList(Array.isArray(value)?value:[])
+    }).catch(e=>{if(active)setError(reason(e))}).finally(()=>{if(active)setBusy(false)})
+    return ()=>{active=false}
+  },[session.provider,session.id,noteId])
+  async function read(id){
+    setBusy(true);setConfirm(false);setError('');setPreview(null)
+    try{setPreview(await window.desk.invoke('note-history','read',identity(session),{noteId,id}))}
+    catch(e){setError(reason(e))}finally{setBusy(false)}
+  }
+  async function restore(){
+    if(readOnly||!preview)return
+    setBusy(true);setError('')
+    try{await onRestore(preview.id)}
+    catch(e){setError(reason(e));setConfirm(false);setBusy(false)}
+  }
+  return <section id="note-history" className="note-history" aria-label="历史版本" aria-busy={busy}
+    onKeyDown={e=>{if(e.key==='Escape'&&!busy&&!e.nativeEvent.isComposing){e.stopPropagation();onClose()}}}>
+    <div className="note-history-header"><strong>历史版本</strong><button ref={close} type="button" onClick={onClose}>关闭</button></div>
+    {error&&<p role="alert">{error}</p>}
+    {!list&&!error&&<p role="status">正在读取历史版本…</p>}
+    {list?.length===0&&<p>暂无历史版本。</p>}
+    {!!list?.length&&<ul>{list.map(row=><li key={row.id}>
+      <button type="button" aria-pressed={preview?.id===row.id} disabled={busy} onClick={()=>read(row.id)}>
+        <span>{new Date(row.ts).toLocaleString()} · {row.size.toLocaleString()} 字节</span>
+        <small>{row.preview||'空白笔记'}</small>
+      </button>
+    </li>)}</ul>}
+    {preview&&<>
+      <pre aria-label="历史版本预览">{preview.body||'空白笔记'}</pre>
+      {!readOnly&&(confirm
+        ? <div className="note-history-header"><span>当前内容会先保存到历史。</span><button type="button" disabled={busy} onClick={restore}>确认恢复</button><button type="button" disabled={busy} onClick={()=>setConfirm(false)}>取消</button></div>
+        : <button type="button" disabled={busy} onClick={()=>setConfirm(true)}>恢复此版本</button>)}
+    </>}
+  </section>
+}
+
 export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort,keyboardRequest,candidates,searchSessions,openSession,contentVisible,expandContent,showContent}){
   const key=session.key
   const [note,setNote]=useState(null)
@@ -307,6 +351,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
   const [error,report]=useState('')
   const [saving,status]=useState(false)
   const [lastSort,rememberSort]=useState(null)
+  const [historyOpen,setHistoryOpen]=useState(false)
+  const historyButton=useRef(null)
   const [dropped,setDropped]=useState(null)
   const [dragging,setDragging]=useState(false)
   const [width,resize]=useState(()=>Number(localStorage.getItem('note.width'))||360)
@@ -377,6 +423,24 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     if(s.alive){display(text);status(!s.blocked)}
     clearTimeout(s.timer)
     s.timer=setTimeout(flush,260)
+  }
+  function closeHistory(){
+    setHistoryOpen(false)
+    historyButton.current?.focus()
+  }
+  async function restoreHistory(id){
+    if(!edit)return
+    flush()
+    await queue(key,()=>{})
+    const s=state.current
+    if(s.dirty||s.writing||s.blocked)throw Error('请先处理未保存的笔记')
+    await queue(key,async()=>{
+      s.writing=true
+      try{
+        const result=await window.desk.invoke('note-history','restore',identity(session),{id,revision:s.rev,noteId:s.noteId})
+        if(s.alive){update(result);closeHistory()}
+      }finally{s.writing=false}
+    })
   }
   function tableChanged(){
     const s=state.current
@@ -496,7 +560,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     if(focusEditor&&next)requestAnimationFrame(()=>input.current?.focus())
   }
   function selectTab(next){
-    if(tab==='note'&&next!=='note')flush()
+    if(tab==='note'&&next!=='note'){flush();setHistoryOpen(false)}
     setTab(next)
   }
   function tabKey(e){
@@ -527,7 +591,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
       catch{setDropped(fallback||{})}
     }}
     onKeyDownCapture={e=>{
-      if(tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
+      if(historyOpen||tab!=='note'||!(e.ctrlKey||e.metaKey)||e.altKey||e.repeat||e.nativeEvent.isComposing||e.nativeEvent.keyCode===229)return
       if(e.key.toLowerCase()==='s'){e.preventDefault();e.stopPropagation();flush()}
       if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();e.stopPropagation();switchView(!edit,true)}
     }}
@@ -566,8 +630,10 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
           {edit&&<button title="添加待办" onClick={()=>insert((body&&!body.endsWith('\n')?'\n':'')+'- [ ] ')}><ListPlus size={17}/></button>}
           {edit&&<button title="保存（Ctrl+S）" aria-label="保存笔记" onClick={flush}><Save size={16}/></button>}
           {edit&&<button title={source?'切换到实时预览':'切换到 Markdown 源码'} aria-pressed={source} onClick={()=>showSource(!source)}><Code2 size={15}/>{source?'实时':'源码'}</button>}
+          <button ref={historyButton} type="button" title="历史版本" aria-label="历史版本" aria-expanded={historyOpen} aria-controls="note-history" onClick={()=>{if(historyOpen)closeHistory();else{flush();setHistoryOpen(true)}}}><History size={16}/></button>
           <button title="阅读模式（只读，不可修改笔记或勾选待办）" aria-pressed={!edit} onClick={()=>switchView(!edit,edit===false)}>{edit?<FileText size={14}/>:<PencilLine size={14}/>}{edit?'阅读模式':'退出阅读'}</button>
         </div>
+        {historyOpen&&<NoteHistory key={note.noteId} session={session} noteId={note.noteId} readOnly={!edit} onRestore={restoreHistory} onClose={closeHistory}/>}
         {!!items.length&&<progress value={done} max={items.length}/>}
         <React.Suspense fallback={<div className="note-editor-loading" role="status">正在打开笔记…</div>}>
           <NoteEditor key={assetScope} value={body} readValue={()=>state.current.text} mode={source&&edit?'source':'live'} readOnly={!edit} autoSort={autoSort} editorRef={input}

@@ -1,5 +1,7 @@
 mod antigravity_db;
 mod notebook;
+mod diagnostics;
+use diagnostics::{Level, redact_log};
 mod sha256;
 
 use harness_native_plugin::{run, Handler, Result};
@@ -31,6 +33,13 @@ struct NotePin {
     one_per_note: bool,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct AutoHide {
+    sub_sessions: bool,
+    empty: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Settings {
     #[serde(default = "default_final")]
@@ -45,6 +54,10 @@ struct Settings {
     note_pin: NotePin,
     #[serde(default)]
     hidden_sessions: Vec<String>,
+    #[serde(default)]
+    auto_hide: AutoHide,
+    #[serde(default)]
+    log_level: Level,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -55,7 +68,16 @@ impl Default for Settings {
             session_content_default: true,
             note_pin: NotePin::default(),
             hidden_sessions: Vec::new(),
+            auto_hide: AutoHide::default(),
+            log_level: Level::default(),
         }
+    }
+}
+impl Settings {
+    fn is_hidden(&self, session: &Session) -> bool {
+        self.hidden_sessions.contains(&format!("{}:{}", session.provider, session.id))
+            || (self.auto_hide.sub_sessions && session.parent_id.is_some())
+            || (self.auto_hide.empty && session.empty)
     }
 }
 fn default_final() -> bool {
@@ -87,6 +109,8 @@ struct Session {
     roots: Vec<String>,
     #[serde(default)]
     summary_only: bool,
+    #[serde(default)]
+    empty: bool,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
@@ -139,7 +163,8 @@ impl Service {
     fn save(&self) -> Result<()> {
         atomic_write(&self.dir.join("settings.json"), &self.settings)
     }
-    fn log(&self, line: &str) {
+    fn log(&self, level: Level, line: &str) {
+        if level > self.settings.log_level { return; }
         use std::io::Write;
         let path = self.dir.join("debug.log");
         if let Ok(meta) = fs::metadata(&path) {
@@ -152,7 +177,7 @@ impl Service {
             .unwrap_or_default()
             .as_secs();
         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-            let _ = writeln!(f, "[{ts}] {line}");
+            let _ = writeln!(f, "[{ts}] {} {}", level.label(), redact_log(line));
         }
     }
     fn homes(&self) -> (PathBuf, PathBuf, PathBuf) {
@@ -374,6 +399,7 @@ impl Service {
                     project_id,
                     roots,
                     summary_only: file.is_none(),
+                    empty: parsed.as_ref().is_some_and(|s| s.empty),
                     model: ag_model,
                     live,
                     process,
@@ -561,22 +587,31 @@ impl Service {
         let mut last_prompt = String::new();
         let mut workspace = String::new();
         let mut model: Option<String> = None;
+        let mut parent_id = None;
+        let mut is_child = false;
+        let mut has_turn = false;
+        let mut complete_header = meta.len() <= HEADER_BYTES && file.extension().is_some_and(|e| e == "jsonl")
+            && bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()).take(161).count() <= 160;
         let mut updated = meta
             .modified()
             .ok()?
             .duration_since(UNIX_EPOCH)
             .ok()?
             .as_millis() as u64;
-        for line in bytes.split(|b| *b == b'\n').take(160) {
-            if line.is_empty() {
-                continue;
-            }
+        for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()).take(160) {
             let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                complete_header = false;
                 continue;
             };
             let payload = v.get("payload").unwrap_or(&v);
             let row_type = v.get("type").and_then(Value::as_str).unwrap_or("");
             if provider == "codex" && row_type == "session_meta" {
+                let spawn_parent = payload.pointer("/source/subagent/thread_spawn/parent_thread_id").and_then(Value::as_str);
+                let attached_parent = payload.get("attached_thread_parent_id").and_then(Value::as_str);
+                if let Some(parent) = spawn_parent.or(attached_parent).filter(|id| !id.is_empty()) {
+                    parent_id = Some(parent.to_string());
+                    is_child = spawn_parent.is_some();
+                }
                 if let Some(x) = payload
                     .get("id")
                     .or_else(|| payload.get("session_id"))
@@ -600,6 +635,13 @@ impl Service {
                 .and_then(Value::as_str)
                 .or_else(|| v.get("type").and_then(Value::as_str))
                 .unwrap_or("");
+            has_turn |= match provider {
+                "codex" => matches!(kind, "userMessage" | "agentMessage" | "user_message" | "agent_message")
+                    || (row_type == "response_item" && matches!(payload["role"].as_str(), Some("user" | "assistant"))),
+                "claude" => matches!(kind, "user" | "assistant") && v["isMeta"] != true,
+                "antigravity" => matches!(kind, "USER_INPUT" | "PLANNER_RESPONSE"),
+                _ => false,
+            };
             if provider == "claude" {
                 if let Some(ct) = v.get("customTitle").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
                     custom_title = ct.replace(['\r', '\n'], " ");
@@ -647,7 +689,7 @@ impl Service {
                     updated = updated.max(ts);
                 }
             }
-            if provider != "claude" && !id.is_empty() && !workspace.is_empty() && !title.is_empty() {
+            if provider != "claude" && !workspace.is_empty() && !title.is_empty() && (has_turn || !complete_header) {
                 break;
             }
         }
@@ -722,6 +764,7 @@ impl Service {
         } else {
             "未命名会话".into()
         };
+        let parent_id = parent_id.filter(|parent| parent != &id);
         Some(Session {
             id,
             title: clip(&final_title, 160),
@@ -729,11 +772,12 @@ impl Service {
             provider: provider.into(),
             updated_at: updated,
             archived: false,
-            parent_id: None,
-            relation_kind: None,
+            relation_kind: parent_id.as_ref().map(|_| if is_child { "child" } else { "side" }.into()),
+            parent_id,
             project_id: None,
             roots: Vec::new(),
             summary_only: false,
+            empty: complete_header && !has_turn,
             model,
             live: None,
             process: None,
@@ -768,7 +812,8 @@ impl Service {
                         if s.workspace.is_empty() && !t.cwd.is_empty() {
                             s.workspace = t.cwd.clone();
                         }
-                        if !t.parent_id.is_empty() && t.parent_id != s.id {
+                        if !t.first_user_message.trim().is_empty() { s.empty = false; }
+                        if s.parent_id.is_none() && !t.parent_id.is_empty() && t.parent_id != s.id {
                             s.parent_id = Some(t.parent_id.clone());
                             s.relation_kind = Some("side".into());
                         }
@@ -870,6 +915,7 @@ impl Service {
         if !s.roots.is_empty() {
             obj["roots"] = json!(s.roots);
         }
+        obj["empty"] = json!(s.empty);
         if s.summary_only {
             obj["summaryOnly"] = json!(true);
         }
@@ -1040,6 +1086,31 @@ impl Service {
                     "onePerNote": self.settings.note_pin.one_per_note,
                 }))
             }
+            "auto-hide" => {
+                if let Some(value) = args.first() {
+                    self.settings.auto_hide = serde_json::from_value(value.clone()).map_err(err)?;
+                    self.save()?;
+                }
+                Ok(json!(self.settings.auto_hide))
+            }
+            "log-level" => {
+                if let Some(value) = args.first() {
+                    self.settings.log_level = serde_json::from_value(value.clone()).map_err(err)?;
+                    self.save()?;
+                }
+                Ok(json!(self.settings.log_level))
+            }
+            "diagnostics" => {
+                let mut settings = serde_json::to_value(&self.settings).map_err(err)?;
+                settings.as_object_mut().unwrap().remove("hidden_sessions");
+                let logs = diagnostics::recent_logs(&self.dir);
+                let (sessions, _) = self.ensure_cache(false);
+                let counts: HashMap<_, _> = ["codex", "claude", "antigravity"].into_iter()
+                    .map(|id| (id, sessions.iter().filter(|s| s.provider == id && !s.archived).count()))
+                    .collect();
+                Ok(json!({"version":env!("CARGO_PKG_VERSION"), "system":{"os":env::consts::OS,"arch":env::consts::ARCH},
+                    "providers":counts,"settings":settings,"logs":logs}))
+            }
             "hidden-sessions" => {
                 if let (Some(action), Some(key)) = (
                     args.first().and_then(Value::as_str),
@@ -1095,7 +1166,7 @@ impl Service {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_millis() as u64;
-                let hidden = self.settings.hidden_sessions.clone();
+                let settings = self.settings.clone();
                 let (all, _) = self.ensure_cache(true);
                 let providers = ["codex", "claude", "antigravity"]
                     .iter()
@@ -1110,7 +1181,7 @@ impl Service {
                             .filter(|s| {
                                 s.provider == *id
                                     && !s.archived
-                                    && !hidden.iter().any(|h| h == &format!("{}:{}", s.provider, s.id))
+                                    && !settings.is_hidden(s)
                             })
                             .collect();
                         let total = rows.len();
@@ -1260,6 +1331,7 @@ impl Service {
                 }))
             }
             "notebook" => self.notebook.handle(args),
+            "note-history" => self.notebook.history(args),
             "session.reminder" => {
                 let provider = arg(args, 0)?;
                 let id = arg(args, 1)?;
@@ -1357,16 +1429,15 @@ impl Service {
 
 impl Handler for Service {
     fn call(&mut self, m: &str, a: &[Value]) -> Result<Value> {
+        let start = Instant::now();
         let res = self.handle(m, a);
+        let duration = start.elapsed();
+        let frequently = matches!(m, "harness-list" | "harness-inspect" | "session.signals" | "session.reminder")
+            || (m == "notebook" && matches!(a.first().and_then(Value::as_str), Some("get" | "summary" | "list" | "asset" | "reminder")));
         match &res {
-            Err(e) => self.log(&format!("ERR {m}: {e}")),
-            Ok(_) if matches!(m, "hidden-sessions" | "note-pin" | "session-content-default" | "note-auto-sort" | "harness-list") => {
-                let summary = match a.first() {
-                    Some(v) => v.to_string(),
-                    None => String::new(),
-                };
-                self.log(&format!("OK {m} {summary}"));
-            }
+            Err(e) => self.log(Level::Error, &format!("{m} ({} ms): {e}", duration.as_millis())),
+            Ok(_) if duration > Duration::from_millis(500) => self.log(Level::Warn, &format!("{m} ({} ms)", duration.as_millis())),
+            Ok(_) if !frequently => self.log(Level::Info, &format!("{m} ({} ms)", duration.as_millis())),
             _ => {}
         }
         res
@@ -1809,5 +1880,55 @@ fn main() {
     if let Err(e) = res {
         eprintln!("{e}");
         std::process::exit(1)
+    }
+}
+
+#[cfg(test)]
+mod p1_tests {
+    use super::*;
+
+    #[test]
+    fn codex_source_and_confirmed_empty_rows_obey_opt_in() {
+        let fixture = env::temp_dir().join(format!("harness-session-metadata-{}.jsonl", std::process::id()));
+        fs::write(&fixture, concat!(
+            r#"{"type":"session_meta","payload":{"id":"child","source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}}}}"#,
+            "\n", r#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#,
+        )).unwrap();
+        let child = Service::session_from(fixture.clone(), "codex", None).unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some("parent"));
+        assert!(!child.empty);
+        let mut settings: Settings = serde_json::from_value(json!({})).unwrap();
+        assert!(!settings.is_hidden(&child));
+        settings.auto_hide.sub_sessions = true;
+        assert!(settings.is_hidden(&child));
+
+        fs::write(&fixture, r#"{"type":"session_meta","payload":{"id":"placeholder"}}"#).unwrap();
+        let empty = Service::session_from(fixture.clone(), "codex", None).unwrap();
+        assert!(empty.empty);
+        assert!(!settings.is_hidden(&empty));
+        settings.auto_hide.empty = true;
+        assert!(settings.is_hidden(&empty));
+        fs::write(&fixture, "{partial").unwrap();
+        assert!(!Service::session_from(fixture.clone(), "codex", None).unwrap().empty);
+        fs::remove_file(fixture).unwrap();
+    }
+
+    #[test]
+    fn diagnostics_omits_hidden_ids_and_logs_only_non_polling_successes() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let dir = env::temp_dir().join(format!("harness-diagnostics-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir_all(&dir).unwrap();
+        let settings = Settings { hidden_sessions: vec!["codex:sample-hidden-session".into()], ..Settings::default() };
+        let mut service = Service { dir:dir.clone(),settings,notebook:Notebook::new(&dir),cache:Some((Instant::now(),vec![],vec![])) };
+        service.call("notebook", &[json!("get"),json!({"provider":"codex","id":"fixture"})]).unwrap();
+        assert!(!dir.join("debug.log").exists());
+        service.call("mode", &[]).unwrap();
+        let data = service.call("diagnostics", &[]).unwrap();
+        assert_eq!(data["providers"]["codex"], 0);
+        assert!(data["settings"].get("hidden_sessions").is_none());
+        assert_eq!(data["logs"].as_array().unwrap().len(), 1);
+        assert!(!data.to_string().contains("sample-hidden-session"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
