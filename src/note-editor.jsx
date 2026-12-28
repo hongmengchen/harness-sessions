@@ -1,5 +1,6 @@
-import React, {useLayoutEffect, useRef} from 'react'
+import React, {useLayoutEffect, useRef, useState} from 'react'
 import {getSavedImageWidth,saveImageWidth} from './note-image-menu.jsx'
+import {NoteSelectionToolbar} from './note-selection-toolbar.jsx'
 import {Compartment, EditorState, Prec, RangeSetBuilder, Transaction} from '@codemirror/state'
 import {Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType} from '@codemirror/view'
 import {defaultKeymap, history, historyKeymap, isolateHistory} from '@codemirror/commands'
@@ -268,6 +269,7 @@ export function NoteEditor({value,readValue,mode,readOnly=false,autoSort,onChang
   const modes=useRef(new Compartment())
   const roCompartment=useRef(new Compartment())
   const viewRef=useRef(null)
+  const [selectionTick,setSelectionTick]=useState(0)
   const table=useRef(null)
   if(!table.current)table.current=new InlineCellSurface()
   const extensions=useRef(null)
@@ -304,6 +306,7 @@ export function NoteEditor({value,readValue,mode,readOnly=false,autoSort,onChang
         }),
         EditorView.updateListener.of(update=>{
           if(update.docChanged)latest.current.onChange(update.state.doc.toString())
+          if(update.selectionSet||update.docChanged||update.geometryChanged)setSelectionTick(n=>n+1)
         })
       ]
     })})
@@ -361,5 +364,7 @@ export function NoteEditor({value,readValue,mode,readOnly=false,autoSort,onChang
   return <div ref={parent} className="note-editor" data-readonly={readOnly?'true':'false'} onBlur={()=>latest.current.onBlur()}
     onCompositionStartCapture={()=>latest.current.onComposition(true)}
     onCompositionEndCapture={()=>latest.current.onComposition(false)}
-    onInputCapture={e=>{if(!latest.current.readOnly&&e.target.closest?.('.cm-tablev2-editing [contenteditable]'))latest.current.onTableChange()}}/>
+    onInputCapture={e=>{if(!latest.current.readOnly&&e.target.closest?.('.cm-tablev2-editing [contenteditable]'))latest.current.onTableChange()}}>
+    <NoteSelectionToolbar viewRef={viewRef} readOnly={readOnly} tick={selectionTick}/>
+  </div>
 }

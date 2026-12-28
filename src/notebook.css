@@ -196,3 +196,26 @@
 .note-history li button[aria-pressed=true]{background:var(--tint);color:var(--accent)}
 .note-history small{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note-history pre{max-height:12rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;background:var(--raised);border-radius:6px}
+
+/* Floating selection toolbar — Kubai Vibe Design Tips 027 §2e, 026, 004 */
+.note-selection-toolbar{position:fixed;z-index:2150;display:inline-flex;align-items:center;gap:2px;padding:4px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 94%,var(--base));backdrop-filter:blur(10px);box-shadow:0 8px 24px #0000002e,0 1px 3px #00000018;color:var(--ink);font-size:12px;line-height:1;user-select:none;pointer-events:auto;transform-origin:bottom center;opacity:0}
+.note-selection-toolbar[data-placement=below]{transform-origin:top center}
+.note-selection-toolbar.is-ready{opacity:1;animation:note-sel-fade 140ms ease both,note-sel-settle-above 160ms cubic-bezier(.22,1,.36,1) both}
+.note-selection-toolbar.is-ready[data-placement=below]{animation:note-sel-fade 140ms ease both,note-sel-settle-below 160ms cubic-bezier(.22,1,.36,1) both}
+.note-sel-action{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border:0;border-radius:6px;background:transparent;color:var(--ink);font:inherit;font-weight:500;white-space:nowrap;cursor:pointer;font-variant-numeric:tabular-nums;transition:background-color 120ms ease,color 120ms ease}
+.note-sel-action:hover{background:var(--raised)}
+.note-sel-action:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.note-sel-action svg{flex:none}
+.note-sel-primary{background:var(--tint);color:var(--accent);font-weight:600}
+.note-sel-primary:hover{background:color-mix(in srgb,var(--accent) 22%,transparent);color:var(--accent)}
+.note-selection-toolbar.is-ready .note-sel-action{animation:note-sel-btn 240ms cubic-bezier(.22,1,.36,1) 30ms both}
+.note-selection-toolbar.is-ready .note-sel-action:last-child{animation-delay:55ms}
+.note-sel-divider{width:1px;height:16px;margin:0 2px;background:var(--line);flex:none}
+@keyframes note-sel-fade{from{opacity:0}to{opacity:1}}
+@keyframes note-sel-settle-above{from{transform:translateY(3px) scale(.96)}to{transform:translateY(0) scale(1)}}
+@keyframes note-sel-settle-below{from{transform:translateY(-3px) scale(.96)}to{transform:translateY(0) scale(1)}}
+@keyframes note-sel-btn{from{opacity:.72;transform:translateX(-6px)}to{opacity:1;transform:translateX(0)}}
+@media(prefers-reduced-motion:reduce){
+  .note-selection-toolbar.is-ready,.note-selection-toolbar.is-ready[data-placement=below]{animation:note-sel-fade 120ms ease both}
+  .note-selection-toolbar.is-ready .note-sel-action,.note-selection-toolbar.is-ready .note-sel-action:last-child{animation:none}
+}

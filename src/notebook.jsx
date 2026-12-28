@@ -24,6 +24,15 @@ const identity=({provider,id,title,workspace})=>({provider,id,title,workspace})
 const call=(action,session={},data={})=>window.desk.invoke('notebook',action,identity(session),data)
 const pending=new Map()
 const drafts=new Map()
+const localNoteListeners=new Set()
+const noteRefreshListeners=new Set()
+
+function emitLocalNote(patch){
+  for(const fn of localNoteListeners)fn(patch)
+}
+function emitNotesRefresh(){
+  for(const fn of noteRefreshListeners)fn()
+}
 function noteHue(value){
   let hash=0
   for(const char of value)hash=(Math.imul(hash,31)+char.charCodeAt(0))>>>0
@@ -47,9 +56,51 @@ export function useNotebooks(query){
   const [error,report]=useState('')
   useEffect(()=>{
     const refresh=()=>bump(n=>n+1)
+    const applyLocal=({session,noteId,items,sessions,body})=>{
+      if(!session||!Array.isArray(items))return
+      const targetKey=session.provider+':'+session.id
+      setRows(prev=>{
+        const idx=prev.findIndex(row=>
+          (noteId&&row.noteId===noteId)||
+          (row.sessions||[row]).some(s=>s.provider+':'+s.id===targetKey)
+        )
+        if(idx>=0){
+          const cur=prev[idx]
+          const nextRow={
+            ...cur,
+            items,
+            ...(body!==undefined?{body}:{}),
+            ...(Array.isArray(sessions)&&sessions.length?{sessions}:{}),
+          }
+          const copy=prev.slice()
+          copy[idx]=nextRow
+          return copy
+        }
+        // Brand-new note created in this session: surface its badge immediately.
+        if(!items.length&&!(body||'').trim())return prev
+        return [{
+          provider:session.provider,
+          id:session.id,
+          title:session.title,
+          workspace:session.workspace,
+          noteId:noteId||targetKey,
+          sessions:Array.isArray(sessions)&&sessions.length?sessions:[identity(session)],
+          items,
+          body:body||'',
+          revision:0,
+        },...prev]
+      })
+    }
     const off=window.desk.on('notes-changed',refresh)
     window.addEventListener('focus',refresh)
-    return ()=>{off?.();window.removeEventListener('focus',refresh)}
+    localNoteListeners.add(applyLocal)
+    noteRefreshListeners.add(refresh)
+    return ()=>{
+      off?.()
+      window.removeEventListener('focus',refresh)
+      localNoteListeners.delete(applyLocal)
+      noteRefreshListeners.delete(refresh)
+    }
   },[])
   useEffect(()=>{
     let live=true
@@ -76,7 +127,13 @@ export function useNotebooks(query){
     return sessions.map(s=>[s.provider+':'+s.id,marker])
   })),[rows])
   async function toggle(row,pos){
-    try{await queue(row.noteId||row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,noteId:row.noteId,pos}))}
+    try{
+      const result=await queue(row.noteId||row.provider+':'+row.id,()=>call('toggle',row,{revision:row.revision,noteId:row.noteId,pos}))
+      if(result?.body!==undefined){
+        emitLocalNote({session:row,noteId:result.noteId||row.noteId,sessions:result.sessions||row.sessions,items:checklist(result.body),body:result.body})
+      }
+      emitNotesRefresh()
+    }
     catch(e){report(reason(e))}
   }
   return {rows:query?matches:rows,allRows:rows,loaded,markers,error,toggle}
@@ -240,7 +297,7 @@ function NoteLinks({session,note,candidates=[],searchSessions,openSession,prepar
     if(!other||!['codex','claude','antigravity'].includes(other.provider)||typeof other.id!=='string'||!other.id){setError('无法识别拖入的会话');return}
     if(action==='link'&&ids.has(other.provider+':'+other.id)){setNotice('该会话已关联');setError('');return}
     working.current=true;setBusy(true);setError('');setNotice('')
-    try{await call(action,session,{...await prepare(),other});setNotice(action==='link'?'已关联 '+(other.title||'会话'):'已移除关联')}
+    try{await call(action,session,{...await prepare(),other});setNotice(action==='link'?'已关联 '+(other.title||'会话'):'已移除关联');emitNotesRefresh()}
     catch(e){focusIndex.current=null;setError(reason(e))}
     finally{working.current=false;setBusy(false)}
   }
@@ -387,6 +444,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     const s=state.current
     s.initialized=true;s.rev=n.revision;s.noteId=n.noteId;s.text=n.body
     display(n.body);setNote(n)
+    emitLocalNote({session,noteId:n.noteId,sessions:n.sessions,items:checklist(n.body||''),body:n.body||''})
   }
   function flush(){
     const s=state.current
@@ -405,6 +463,8 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
         s.dirty=s.text!==snapshot
         if(!s.dirty)drafts.delete(key)
         if(s.alive){setNote(n);status(s.dirty)}
+        emitLocalNote({session,noteId:n.noteId,sessions:n.sessions,items:checklist(s.text||''),body:s.text||''})
+        emitNotesRefresh()
       }catch(e){
         s.blocked=true
         drafts.set(key,{body:s.text,rev:s.rev,noteId:s.noteId})
@@ -421,6 +481,7 @@ export function Notebook({session,tab,setTab,details,capture,focus,jump,autoSort
     s.text=text;s.dirty=true
     if(s.blocked)drafts.set(key,{body:text,rev:s.rev,noteId:s.noteId})
     if(s.alive){display(text);status(!s.blocked)}
+    emitLocalNote({session,noteId:s.noteId,sessions:note?.sessions,items:checklist(text),body:text})
     clearTimeout(s.timer)
     s.timer=setTimeout(flush,260)
   }

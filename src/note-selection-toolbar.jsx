@@ -1,0 +1,206 @@
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { isolateHistory } from '@codemirror/commands'
+import { Check, Copy, ListTodo, Undo2 } from 'lucide-react'
+import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mjs'
+
+/**
+ * Floating selection toolbar for the note editor.
+ * Follows Kubai Vibe Design Tips:
+ * - 027 §2e: fast, non-overshooting container-first entrance with staggered buttons
+ * - 026: viewport edge clamping, flip below when top space is tight, reposition on scroll/resize
+ * - 004: continuous nested corner radii (outer 10px, padding 4px, inner 6px)
+ */
+export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
+  const barRef = useRef(null)
+  const [state, setState] = useState(null)
+  const [coords, setCoords] = useState(null)
+  const [copied, setCopied] = useState(false)
+  const dismissedRef = useRef('')
+
+  const measure = useCallback(() => {
+    const view = viewRef.current
+    if (!view || readOnly || view.composing) {
+      setState(null)
+      return
+    }
+    const sel = view.state.selection.main
+    if (sel.empty) {
+      dismissedRef.current = ''
+      setState(null)
+      return
+    }
+    const docText = view.state.doc.toString()
+    const range = selectionLineRange(docText, sel.from, sel.to)
+    if (!range) {
+      setState(null)
+      return
+    }
+    const sig = `${sel.from}:${sel.to}:${range.mode}`
+    if (dismissedRef.current === sig) {
+      setState(null)
+      return
+    }
+    const startRect = view.coordsAtPos(sel.from)
+    const endRect = view.coordsAtPos(sel.to, -1) || startRect
+    if (!startRect || !endRect) {
+      setState(null)
+      return
+    }
+    const scrollerRect = view.scrollDOM.getBoundingClientRect()
+    // Hide when the selected range scrolls outside the visible editor area.
+    if (endRect.bottom < scrollerRect.top || startRect.top > scrollerRect.bottom) {
+      setState(null)
+      return
+    }
+    setState({
+      mode: range.mode,
+      count: range.convertibleCount,
+      multi: range.nonEmptyCount > 1,
+      from: sel.from,
+      to: sel.to,
+      startRect: {
+        left: Math.min(startRect.left, endRect.left),
+        top: Math.min(startRect.top, endRect.top),
+        bottom: Math.max(startRect.bottom, endRect.bottom),
+        right: Math.max(startRect.right, endRect.right),
+      },
+      endRect: {
+        left: Math.min(startRect.left, endRect.left),
+        top: Math.min(startRect.top, endRect.top),
+        bottom: Math.max(startRect.bottom, endRect.bottom),
+        right: Math.max(startRect.right, endRect.right),
+      },
+    })
+  }, [viewRef, readOnly])
+
+  useEffect(() => {
+    if (!state) setCoords(null)
+  }, [state])
+
+  useEffect(() => {
+    measure()
+  }, [tick, measure])
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const scroller = view.scrollDOM
+    const onUpdate = () => measure()
+    const onKey = e => {
+      if (e.key === 'Escape' && view.state.selection.main && !view.state.selection.main.empty) {
+        const sel = view.state.selection.main
+        const range = selectionLineRange(view.state.doc.toString(), sel.from, sel.to)
+        if (range) dismissedRef.current = `${sel.from}:${sel.to}:${range.mode}`
+        setState(null)
+      }
+    }
+    scroller.addEventListener('scroll', onUpdate, { passive: true })
+    window.addEventListener('resize', onUpdate, { passive: true })
+    view.dom.addEventListener('keydown', onKey)
+    return () => {
+      scroller.removeEventListener('scroll', onUpdate)
+      window.removeEventListener('resize', onUpdate)
+      view.dom.removeEventListener('keydown', onKey)
+    }
+  }, [viewRef, measure])
+
+  useLayoutEffect(() => {
+    if (!state || !barRef.current) return
+    const rect = barRef.current.getBoundingClientRect()
+    const next = computeToolbarPosition({
+      startRect: state.startRect,
+      endRect: state.endRect,
+      toolbarWidth: rect.width || 168,
+      toolbarHeight: rect.height || 36,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    })
+    setCoords(prev =>
+      prev && prev.left === next.left && prev.top === next.top && prev.placement === next.placement
+        ? prev
+        : next
+    )
+  }, [state])
+
+  if (!state || readOnly) return null
+
+  const applyConvert = () => {
+    const view = viewRef.current
+    if (!view || readOnly) return
+    const sel = view.state.selection.main
+    const result = convertSelectionToTodos(view.state.doc.toString(), sel.from, sel.to)
+    if (!result) return
+    dismissedRef.current = ''
+    view.dispatch({
+      changes: { from: result.from, to: result.to, insert: result.insert },
+      selection: { anchor: result.selectionFrom, head: result.selectionTo },
+      userEvent: 'input.format.task',
+      annotations: isolateHistory.of('full'),
+    })
+    view.focus()
+  }
+
+  const copySelection = async () => {
+    const view = viewRef.current
+    if (!view) return
+    const sel = view.state.selection.main
+    if (sel.empty) return
+    const text = view.state.sliceDoc(sel.from, sel.to)
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      // Fallback ignored if clipboard permission is unavailable inside iframe.
+    }
+  }
+
+  const isUnwrap = state.mode === 'unwrap'
+  const actionLabel = isUnwrap
+    ? state.multi ? `取消待办 · ${state.count}` : '取消待办'
+    : state.multi ? `转为待办 · ${state.count}` : '转为待办'
+
+  const style = coords
+    ? { left: coords.left + 'px', top: coords.top + 'px' }
+    : { left: '-9999px', top: '-9999px', visibility: 'hidden' }
+
+  return createPortal(
+    <div
+      ref={barRef}
+      className={'note-selection-toolbar' + (coords ? ' is-ready' : '')}
+      data-placement={coords?.placement || 'above'}
+      role="toolbar"
+      aria-label="选中文本操作"
+      style={style}
+      onMouseDown={e => e.preventDefault()}
+    >
+      <button
+        type="button"
+        className="note-sel-action note-sel-primary"
+        onClick={applyConvert}
+        title={isUnwrap ? '将选中的待办还原为普通文本（可撤销）' : '将选中的内容一键转为待办任务（可撤销）'}
+      >
+        {isUnwrap ? <Undo2 size={14} aria-hidden="true" /> : <ListTodo size={14} aria-hidden="true" />}
+        <span>{actionLabel}</span>
+      </button>
+      <span className="note-sel-divider" aria-hidden="true" />
+      <button
+        type="button"
+        className="note-sel-action"
+        onClick={copySelection}
+        aria-label={copied ? '已复制' : '复制选中文本'}
+        title={copied ? '已复制' : '复制选中文本'}
+      >
+        {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+        <span>{copied ? '已复制' : '复制'}</span>
+      </button>
+    </div>,
+    document.body
+  )
+}
