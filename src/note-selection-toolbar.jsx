@@ -17,10 +17,19 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
   const [coords, setCoords] = useState(null)
   const [copied, setCopied] = useState(false)
   const dismissedRef = useRef('')
+  const pointerSelectingRef = useRef(false)
+  const settleTimerRef = useRef(null)
+
+  const clearSettleTimer = () => {
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current)
+      settleTimerRef.current = null
+    }
+  }
 
   const measure = useCallback(() => {
     const view = viewRef.current
-    if (!view || readOnly || view.composing) {
+    if (!view || readOnly || view.composing || pointerSelectingRef.current) {
       setState(null)
       return
     }
@@ -79,8 +88,32 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
   }, [state])
 
   useEffect(() => {
-    measure()
-  }, [tick, measure])
+    const view = viewRef.current
+    if (!view || readOnly) {
+      clearSettleTimer()
+      setState(null)
+      return
+    }
+    const sel = view.state.selection.main
+    if (sel.empty) {
+      clearSettleTimer()
+      dismissedRef.current = ''
+      setState(null)
+      return
+    }
+    if (pointerSelectingRef.current) {
+      clearSettleTimer()
+      setState(null)
+      return
+    }
+    // Wait briefly after keyboard/programmatic selection settles before revealing smoothly.
+    clearSettleTimer()
+    settleTimerRef.current = setTimeout(() => {
+      settleTimerRef.current = null
+      measure()
+    }, 140)
+    return clearSettleTimer
+  }, [tick, readOnly, viewRef, measure])
 
   useEffect(() => {
     if (!copied) return
@@ -92,21 +125,44 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
     const view = viewRef.current
     if (!view) return
     const scroller = view.scrollDOM
-    const onUpdate = () => measure()
+    const onScrollOrResize = () => measure()
+    const onPointerDown = () => {
+      pointerSelectingRef.current = true
+      clearSettleTimer()
+      setState(null)
+    }
+    const onPointerUp = () => {
+      if (!pointerSelectingRef.current) return
+      pointerSelectingRef.current = false
+      // Reveal smoothly right after mouse/touch selection finishes.
+      clearSettleTimer()
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null
+        measure()
+      }, 60)
+    }
     const onKey = e => {
       if (e.key === 'Escape' && view.state.selection.main && !view.state.selection.main.empty) {
         const sel = view.state.selection.main
         const range = selectionLineRange(view.state.doc.toString(), sel.from, sel.to)
         if (range) dismissedRef.current = `${sel.from}:${sel.to}:${range.mode}`
+        clearSettleTimer()
         setState(null)
       }
     }
-    scroller.addEventListener('scroll', onUpdate, { passive: true })
-    window.addEventListener('resize', onUpdate, { passive: true })
+    scroller.addEventListener('scroll', onScrollOrResize, { passive: true })
+    window.addEventListener('resize', onScrollOrResize, { passive: true })
+    view.dom.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('pointerup', onPointerUp)
+    window.addEventListener('pointercancel', onPointerUp)
     view.dom.addEventListener('keydown', onKey)
     return () => {
-      scroller.removeEventListener('scroll', onUpdate)
-      window.removeEventListener('resize', onUpdate)
+      clearSettleTimer()
+      scroller.removeEventListener('scroll', onScrollOrResize)
+      window.removeEventListener('resize', onScrollOrResize)
+      view.dom.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('pointerup', onPointerUp)
+      window.removeEventListener('pointercancel', onPointerUp)
       view.dom.removeEventListener('keydown', onKey)
     }
   }, [viewRef, measure])
