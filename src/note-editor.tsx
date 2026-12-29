@@ -25,7 +25,7 @@ interface NoteEditorProps {
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import { getSavedImageWidth, saveImageWidth } from './note-image-menu.tsx'
 import { NoteSelectionToolbar } from './note-selection-toolbar.tsx'
-import { Compartment, EditorState, Prec, RangeSetBuilder, Transaction } from '@codemirror/state'
+import { Compartment, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands'
 import { markdown, markdownKeymap, markdownLanguage } from '@codemirror/lang-markdown'
@@ -82,7 +82,7 @@ function sortable(state: EditorState, marker: number) {
   }
   return markers.has(marker)
 }
-function blockAt(state: EditorState, marker: number) {
+function blocksFor(state: EditorState) {
   let blocks = blockCache.get(state.doc)
   if (!blocks) {
     const docText = state.doc.toString()
@@ -108,8 +108,32 @@ function blockAt(state: EditorState, marker: number) {
     )
     blockCache.set(state.doc, blocks)
   }
-  return blocks.get(marker)
+  return blocks
 }
+
+// CodeMirror redraws lines during measurement and viewport changes. Keep
+// the hover highlight in the editor's decoration set across those redraws.
+const highlightBlock = StateEffect.define<number | undefined>()
+const hoveredBlock = StateField.define<{ id?: number; lines: DecorationSet }>({
+  create: () => ({ lines: Decoration.none }),
+  update(value, tr) {
+    if (tr.docChanged) return { lines: Decoration.none }
+    for (const effect of tr.effects) {
+      if (!effect.is(highlightBlock)) continue
+      const id = effect.value
+      const rows = id === undefined ? undefined : blocksFor(tr.state).get(id)?.block.rows
+      if (!rows) return { lines: Decoration.none }
+      const lines = rows.map((row, index) => {
+        const first = index === 0 ? ' note-block-first' : ''
+        const last = index === rows.length - 1 ? ' note-block-last' : ''
+        return Decoration.line({ class: 'note-block-hover' + first + last }).range(tr.state.doc.lineAt(row.start).from)
+      })
+      return { id, lines: Decoration.set(lines) }
+    }
+    return value
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.lines),
+})
 
 function buildCollapsedDecorations(state: EditorState) {
   const builder = new RangeSetBuilder<Decoration>()
@@ -459,6 +483,7 @@ function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Opt
     editorBaseTheme,
     markdownDecorationsPlugin,
     collapseDonePlugin,
+    hoveredBlock,
     ...modules.extensions,
     nodeRulesFacet.of({
       // Match the existing reader's treatment of HTML and local-only images.
@@ -487,7 +512,7 @@ function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Opt
               label,
               sortable(ctx.state, ctx.from),
               autoSort,
-              blockAt(ctx.state, ctx.from),
+              blocksFor(ctx.state).get(ctx.from),
               isReadOnly,
             ),
           }),
@@ -664,28 +689,26 @@ export function NoteEditor({
     }
     viewRef.current = view
     editorRef.current = view
+    const highlight = (id?: number) => {
+      const active = view.state.field(hoveredBlock, false)
+      if (active && active.id !== id) view.dispatch({ effects: highlightBlock.of(id) })
+    }
     const hover = (event: MouseEvent) => {
-      if (!(event.target instanceof Element)) return
-      let id = event.target.closest<HTMLElement>('[data-note-block-group]')?.dataset.noteBlockGroup
-      if (id === undefined && event.target.closest<HTMLElement>('.cm-line')) {
+      if (!(event.target instanceof Element) || !view.state.field(hoveredBlock, false)) return
+      const group = event.target.closest<HTMLElement>('[data-note-block-group]')?.dataset.noteBlockGroup
+      if (group !== undefined) return highlight(Number(group))
+      let id: number | undefined
+      if (event.target.closest('.cm-line')) {
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
         if (pos !== null) {
-          const blocks = taskBlocks(view.state.doc.toString())
-          const block = blocks.filter((b) => b.rows.some((row) => pos >= row.start && pos <= row.end)).at(-1)
-          if (block) id = String(block.rows[0].marker)
+          for (const info of blocksFor(view.state).values()) {
+            if (info.first && info.block.rows.some((row) => pos >= row.start && pos <= row.end)) id = info.id
+          }
         }
       }
-      for (const widget of view.dom.querySelectorAll<HTMLElement>('[data-note-block-group]')) {
-        const line = widget.closest('.cm-line')
-        line?.classList.toggle('note-block-hover', id !== undefined && widget.dataset.noteBlockGroup === id)
-        line?.classList.toggle('note-block-first', widget.dataset.noteBlockFirst === 'true')
-        line?.classList.toggle('note-block-last', widget.dataset.noteBlockLast === 'true')
-      }
+      highlight(id)
     }
-    const leave = () => {
-      for (const line of view.dom.querySelectorAll<HTMLElement>('.note-block-hover'))
-        line.classList.remove('note-block-hover')
-    }
+    const leave = () => highlight()
     view.dom.addEventListener('mouseover', hover)
     view.dom.addEventListener('mouseleave', leave)
     const disposeSort = installTaskSorting(parent.current, {
