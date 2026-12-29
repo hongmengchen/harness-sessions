@@ -51,7 +51,15 @@ struct TaskItem {
     start: usize,
     pos: usize,
     done: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cancelled: bool,
     label: String,
+}
+
+impl TaskItem {
+    fn pending(&self) -> bool {
+        !self.done && !self.cancelled
+    }
 }
 
 fn is_hex64(s: &str) -> bool {
@@ -314,7 +322,7 @@ fn mtime_ms(file: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Extract GFM task list items outside fenced code blocks and blockquotes.
+/// Extract GFM tasks and the local [-] state outside fences and quotes.
 /// Offsets use UTF-16 code units to match JavaScript/CodeMirror positions.
 fn parse_checklist(body: &str) -> Vec<TaskItem> {
     let mut items = Vec::new();
@@ -346,14 +354,15 @@ fn parse_checklist(body: &str) -> Vec<TaskItem> {
         if trimmed.starts_with('>') {
             continue;
         }
-        if let Some((marker_start, done, label)) = parse_task_line(line) {
+        if let Some((marker_start, marker, label)) = parse_task_line(line) {
             let start = line_start + line[..marker_start].encode_utf16().count();
             let bracket_byte = marker_start + line[marker_start..].find('[').unwrap_or(0);
             let pos = line_start + line[..bracket_byte].encode_utf16().count() + 1;
             items.push(TaskItem {
                 start,
                 pos,
-                done,
+                done: matches!(marker, b'x' | b'X'),
+                cancelled: marker == b'-',
                 label: label.trim().chars().take(240).collect(),
             });
         }
@@ -361,7 +370,7 @@ fn parse_checklist(body: &str) -> Vec<TaskItem> {
     items
 }
 
-fn parse_task_line(line: &str) -> Option<(usize, bool, &str)> {
+fn parse_task_line(line: &str) -> Option<(usize, u8, &str)> {
     let indent = line.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
     let rest = &line[indent..];
     let after_bullet = if rest.starts_with("- ") || rest.starts_with("* ") || rest.starts_with("+ ")
@@ -392,26 +401,31 @@ fn parse_task_line(line: &str) -> Option<(usize, bool, &str)> {
     if bytes[0] != b'[' || bytes[2] != b']' {
         return None;
     }
-    let done = match bytes[1] {
-        b' ' => false,
-        b'x' | b'X' => true,
-        _ => return None,
-    };
+    if !matches!(bytes[1], b' ' | b'x' | b'X' | b'-') {
+        return None;
+    }
     let after_box = &trimmed[3..];
     if !after_box.is_empty() && !after_box.starts_with([' ', '\t']) {
         return None;
     }
-    Some((indent, done, after_box.trim_start_matches([' ', '\t'])))
+    Some((indent, bytes[1], after_box.trim_start_matches([' ', '\t'])))
 }
 
-/// Toggle the task checkbox whose `[` + 1 is at UTF-16 offset `target_pos`.
-fn toggle_task(body: &str, target_pos: usize) -> Option<String> {
+/// Callers without a state keep the original checkbox behavior. Clicking a
+/// cancelled item reopens it. Explicit changes must be one of the three states.
+fn toggle_task(body: &str, target_pos: usize, state: Option<&Value>) -> Option<String> {
     let mut utf16 = 0usize;
     for (byte_idx, ch) in body.char_indices() {
         if utf16 == target_pos {
-            let replacement = match ch {
-                ' ' => "x",
-                'x' | 'X' => " ",
+            if !matches!(ch, ' ' | 'x' | 'X' | '-') {
+                return None;
+            }
+            let replacement = match state {
+                None if ch == ' ' => "x",
+                None => " ",
+                Some(Value::String(s)) if s == "pending" => " ",
+                Some(Value::String(s)) if s == "done" => "x",
+                Some(Value::String(s)) if s == "cancelled" => "-",
                 _ => return None,
             };
             let mut next = String::with_capacity(body.len());
@@ -697,7 +711,7 @@ impl Notebook {
             }
             "summary" => {
                 let (body, _meta, _rev, items, _reviewed) = self.load_note(&sub)?;
-                let todo_count = items.iter().filter(|t| !t.done).count();
+                let todo_count = items.iter().filter(|t| t.pending()).count();
                 Ok(json!({
                     "hasNote": !body.trim().is_empty(),
                     "todoCount": todo_count,
@@ -709,7 +723,7 @@ impl Notebook {
                     return Ok(Value::Null);
                 }
                 if !items.is_empty() {
-                    let count = items.iter().filter(|t| !t.done).count();
+                    let count = items.iter().filter(|t| t.pending()).count();
                     return Ok(if count > 0 { json!({"count": count}) } else { Value::Null });
                 }
                 if reviewed || meta.announced.as_deref() == Some(revision.as_str()) {
@@ -761,7 +775,7 @@ impl Notebook {
                         if !items.iter().any(|t| t.pos == pos) {
                             return Err("待办已变化，请刷新".into());
                         }
-                        toggle_task(&cur_body, pos).ok_or("待办已变化，请刷新")?
+                        toggle_task(&cur_body, pos, data.get("state")).ok_or("待办已变化，请刷新")?
                     }
                     _ => cur_body.clone(),
                 };
@@ -959,9 +973,56 @@ mod tests {
         assert!(!items[0].done);
         assert_eq!(items[0].label, "待办一");
         assert!(items[1].done);
-        let toggled = toggle_task(body, items[0].pos).unwrap();
+        let toggled = toggle_task(body, items[0].pos, None).unwrap();
         let after = parse_checklist(&toggled);
         assert!(after[0].done);
+    }
+
+    #[test]
+    fn cancelled_markers_preserve_unicode_offsets_and_ignore_examples() {
+        let body = "📝\r\n9. [-] 旧方案\r\n   - [ ] 保留子任务\r\n10. [X] 完成\r\n\r\n> - [-] 引用\r\n~~~\r\n- [-] 示例\r\n~~~\r\n- [-](https://example.com)";
+        let tasks = parse_checklist(body);
+        assert_eq!(tasks.len(), 3);
+        assert!(tasks[0].cancelled && !tasks[0].done && !tasks[0].pending());
+        assert_eq!(tasks[0].label, "旧方案");
+        assert_eq!(tasks[0].pos, "📝\r\n9. [".encode_utf16().count());
+        assert!(tasks[1].pending());
+        assert!(tasks[2].done && !tasks[2].cancelled);
+        for (state, marker) in [(None, "[ ]"), (Some(json!("done")), "[x]")] {
+            let updated = toggle_task(body, tasks[0].pos, state.as_ref()).unwrap();
+            assert_eq!(updated, body.replacen("[-]", marker, 1));
+        }
+    }
+
+    #[test]
+    fn cancelled_shared_task_clears_counts_and_can_be_reopened() {
+        let dir = temp_dir("cancelled");
+        let nb = Notebook::new(&dir);
+        let body = "📝\n- [ ] 旧版对接\n- [x] 已交付";
+        let current = save(&nb, body);
+        let other = json!({"provider":"claude","id":"related","title":"related","workspace":""});
+        let revision = &current["revision"];
+        let note_id = &current["noteId"];
+        nb.handle(&[json!("link"), session(), json!({
+            "other":other,"noteId":note_id,"revision":revision
+        })]).unwrap();
+        let set = |rev: &Value, state: &str| nb.handle(&[json!("toggle"), other.clone(), json!({
+            "revision":rev, "noteId":note_id, "pos":current["items"][0]["pos"], "state":state
+        })]);
+        assert!(set(revision, "invalid").is_err());
+        let updated = set(revision, "cancelled").unwrap();
+        assert_eq!(updated["items"][0]["done"], false);
+        assert_eq!(updated["items"][0]["cancelled"], true);
+        assert_eq!(updated["body"], body.replace("[ ]", "[-]"));
+        assert!(set(revision, "done").is_err());
+        let read = |action: &str| Notebook::new(&dir).handle(&[json!(action), session(), json!({})]).unwrap();
+        assert_eq!(read("summary"), json!({"hasNote":true,"todoCount":0}));
+        assert!(read("reminder").is_null());
+        assert_eq!(read("list")[0]["items"][0]["cancelled"], true);
+        let restored = set(&updated["revision"], "pending").unwrap();
+        assert_eq!(restored["body"], body);
+        assert_eq!(read("reminder"), json!({"count":1}));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn temp_dir(tag: &str) -> PathBuf {

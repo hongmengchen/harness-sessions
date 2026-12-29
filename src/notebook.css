@@ -29,7 +29,7 @@
 .session-message:hover .message-excerpt,.message-excerpt:focus-within{opacity:1}
 .source-status{position:sticky;z-index:2;top:0;background:var(--panel);text-align:center;border-radius:8px;color:var(--accent);font-size:12px}
 .notebook:not([hidden]){display:flex}
-.notebook{flex-direction:column;min-width:0;position:relative;width:min(var(--note-width),46%);background:var(--panel);border-left:1px solid var(--line)}
+.notebook{container:notes / inline-size;flex-direction:column;min-width:0;position:relative;width:min(var(--note-width),46%);background:var(--panel);border-left:1px solid var(--line)}
 .notebook header{height:53px;border-bottom:1px solid var(--line);flex:none;padding:0 14px;gap:8px;min-width:0}
 .notebook header [role=tablist]{display:flex;align-items:center;gap:8px;height:100%;flex:none;white-space:nowrap}
 .notebook header [role=tablist] button{flex:none;white-space:nowrap}
@@ -89,11 +89,27 @@
 .note-editor .cm-editor .cm-cursor,.note-editor .cm-editor .cm-dropCursor{border-left-color:var(--ink)}
 .note-editor .cm-placeholder{color:var(--muted);white-space:pre-wrap}
 .cm-task-widget{display:inline-flex;align-items:center;gap:2px;vertical-align:baseline}
+.note-editor .cm-task-widget .cm-task-checkbox{margin:0 .35em 0 0;align-self:center}
+.note-editor .note-task-reopen{display:inline-flex;align-items:center;justify-content:center;width:13px;height:13px;padding:0;margin:0 .35em 0 0;border:1px solid var(--muted);border-radius:3px;color:var(--muted);background:var(--raised)}
+.note-task-reopen::before{content:'';width:7px;height:2px;background:currentColor;border-radius:1px}
+.note-editor .note-task-reopen:enabled:hover{background:var(--tint);color:var(--accent);border-color:currentColor}
+.note-editor .note-task-reopen:disabled{cursor:default;opacity:1}
+.note-editor .cm-line:has(.cm-task-widget[data-task-state=cancelled]){color:var(--muted)}
+.note-editor .note-task-reopen:focus-visible,.note-editor .cm-task-checkbox:focus-visible,.notebook .note-task-grip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.note-task-menu{z-index:2140;min-width:182px;padding:5px;background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 24px #0002,0 1px 3px #0001;color:var(--ink);outline:none;user-select:none}
+.note-task-menu-heading{padding:5px 9px 4px;color:var(--muted);font-size:11px;font-weight:500}
+.note-task-menu button{display:grid;grid-template-columns:16px 1fr 15px;align-items:start;gap:9px;width:100%;padding:7px 9px;text-align:left;color:var(--ink);font-size:13px;line-height:18px;border:0;border-radius:6px;cursor:pointer;background:transparent}
+.note-task-menu button svg{margin-top:1px}
+.note-task-menu button[aria-checked=true]{color:var(--accent)}
+.note-task-menu button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.note-task-menu button:hover,.note-task-menu button:focus-visible{background:var(--tint)}
+.note-task-menu button small{display:block;color:var(--muted);font-size:11px;line-height:16px;margin-top:2px;white-space:nowrap}
+.note-task-menu>span svg{fill:var(--panel);filter:drop-shadow(0 1px 0 var(--line))}
 .notebook .note-task-grip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:var(--muted);opacity:.55;cursor:grab;vertical-align:middle;touch-action:none}
 .notebook .note-task-grip:hover,.notebook .note-task-grip:focus-visible{background:var(--raised);color:var(--ink);opacity:1}
 .notebook .note-task-grip:active{cursor:grabbing}
 .notebook .note-task-grip[draggable=false],.notebook .note-task-grip[draggable=false]:active{cursor:pointer}
-.notebook .note-task-grip[data-holding=true]{background:var(--tint);color:var(--accent);opacity:1}
+.notebook .note-task-grip[data-holding=true],.notebook .note-task-grip[aria-expanded=true]{background:var(--tint);color:var(--accent);opacity:1}
 .note-task-grip svg{display:block;pointer-events:none;fill:currentColor}
 .note-copy-feedback{position:fixed;z-index:2003;pointer-events:none;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--raised);color:var(--ink);font-size:12px;box-shadow:0 4px 14px #0003;white-space:nowrap}
 .note-copy-feedback[data-failed=true]{color:var(--warn)}
@@ -110,7 +126,12 @@
 .notebook .note-block-collapse.active{color:var(--accent);background:var(--tint)}
 .note-editor .cm-task-collapsed{display:none!important}
 .note-editor .cm-line{position:relative}
-.note-editor .cm-line:has(.note-block-controls){padding-right:164px}
+.note-editor[data-readonly=false] .cm-line:has(.note-block-controls){padding-right:150px}
+@container notes (max-width:440px){
+  .note-editor[data-readonly=false] .cm-line:has(.note-block-controls){padding-top:25px;padding-right:0}
+  .note-tools:has([aria-label="保存笔记"]) .note-task-summary{flex-basis:100%;margin-bottom:2px}
+  .note-tools:has([aria-label="保存笔记"]) button:last-child{margin-left:auto}
+}
 .note-block-hover{box-shadow:inset 1px 0 var(--line),inset -1px 0 var(--line)}
 .note-block-hover.note-block-first{border-top:1px solid var(--line);margin-top:-1px}
 .note-block-hover.note-block-last{border-bottom:1px solid var(--line);margin-bottom:-1px}

@@ -3,14 +3,58 @@ import parse from 'remark-parse'
 import gfm from 'remark-gfm'
 
 const parser = unified().use(parse).use(gfm)
+const taskPrefix = /^(?:[-+*]|\d+[.)])[ \t]+\[([ xX-])\](?=[ \t]|\r?$)/m
+
+export function isPending(task) {
+  return !task.done && !task.cancelled
+}
+
+export function taskProgress(items) {
+  const cancelled = items.filter(task => task.cancelled).length
+  return { done: items.filter(task => task.done).length, total: items.length - cancelled, cancelled }
+}
+
+// GFM skips empty tasks and doesn't recognize [-]. Extend actual list
+// items without rewriting offsets, links, quoted examples or code blocks.
+function classify(node,body) {
+  if (node.type==='blockquote'||node.type==='code'||node.type==='html') return false
+  let pending=false
+  if (node.type==='listItem') {
+    if (node.checked==null) {
+      const start=node.position.start.offset
+      const end=body.indexOf('\n',start)
+      const line=body.slice(start,end<0?body.length:end)
+      const prefix=taskPrefix.exec(line)
+      if (prefix && (prefix[1]==='-' || !line.slice(prefix[0].length).trim())) {
+        node.checked=/[xX]/.test(prefix[1])
+        if (prefix[1]==='-') node.cancelled=true
+        node.hasLiteralMarker=true
+      }
+    }
+    pending=node.checked===false&&!node.cancelled
+  }
+  for (const child of node.children||[]) if (classify(child,body)) pending=true
+  if (node.type==='listItem') node.closed=!pending
+  return pending
+}
+
 let cachedBody, cachedTree
 function tree(body) {
-  if (cachedBody !== body) { cachedBody=body; cachedTree=parser.parse(body) }
+  if (cachedBody !== body) {
+    const parsed=parser.parse(body)
+    classify(parsed,body)
+    cachedBody=body
+    cachedTree=parsed
+  }
   return cachedTree
 }
 
 function title(node) {
-  return node.value ?? node.alt ?? (node.children || []).map(title).join('')
+  return node?.value ?? node?.alt ?? (node?.children || []).map(title).join('')
+}
+function taskTitle(item) {
+  const label=title(item.children[0]).trim()
+  return item.hasLiteralMarker ? label.replace(/^\[[ xX-]\][ \t]*/, '') : label
 }
 
 // Only editable list items are tasks. Excerpts and example code are inert.
@@ -21,7 +65,7 @@ export function checklist(body) {
     if (node.type === 'listItem' && typeof node.checked === 'boolean') {
       const start = node.position.start.offset
       const pos = body.indexOf('[', start) + 1
-      items.push({ start, pos, done: node.checked, label: title(node.children[0]).trim().slice(0,240) })
+      items.push({ start, pos, done: node.checked, ...(node.cancelled && {cancelled:true}), label: taskTitle(node).slice(0,240) })
     }
     node.children?.forEach(walk)
   }
@@ -39,7 +83,7 @@ export function taskContent(body, marker) {
     if(node.type==='listItem'&&typeof node.checked==='boolean'){
       const at=node.position.start.offset,lineEnd=body.indexOf('\n',at)
       const line=body.slice(at,lineEnd<0?body.length:lineEnd)
-      const match=/^(?:[-+*]|\d+[.)])[ \t]+\[([ xX])\]/.exec(line)
+      const match=taskPrefix.exec(line)
       if(match&&at+match[0].lastIndexOf('[')===marker){
         result=body.slice(marker+3,node.position.end.offset).replace(/^[ \t]+/,'')
         return
@@ -63,10 +107,10 @@ export function taskGroups(body) {
         const start=body.lastIndexOf('\n',at-1)+1
         const lineEnd=body.indexOf('\n',at)
         const line=body.slice(at,lineEnd<0?body.length:lineEnd)
-        const match=/^(?:[-+*]|\d+[.)])[ \t]+\[([ xX])\]/.exec(line)
+        const match=taskPrefix.exec(line)
         return {start,end:item.position.end.offset,at,
           marker:typeof item.checked==='boolean'&&match?at+match[0].lastIndexOf('['):null,
-          checked:item.checked,label:title(item.children[0]).trim().slice(0,240),
+          checked:item.checked,cancelled:!!item.cancelled,closed:item.closed,label:taskTitle(item).slice(0,240),
           signature:JSON.stringify(item,(key,value)=>key==='position'?undefined:value)}
       })
       // Inline-nested lists share a line with a parent marker; moving those
@@ -98,9 +142,11 @@ function formatBlockSetting(indent,newline,mode,collapseDone){
   if(collapseDone)parts.push('task-collapse=on')
   return parts.length?indent+'<!-- harness-sessions:'+parts.join(' ')+' -->'+newline:''
 }
-export function isBlockRowFullyDone(body,row){
-  if(!row?.checked)return false
-  return !checklist(body).some(item=>item.start>=row.start&&item.start<row.end&&!item.done)
+export function collapsedRows(block){
+  if(!block.collapseDone)return []
+  const rows=block.rows.filter(row=>row.closed)
+  // Keep a visible row for the expand control, even when the block is closed.
+  return rows.length===block.rows.length?rows.slice(1):rows
 }
 export function taskBlocks(body) {
   const blocks=[]
@@ -128,7 +174,7 @@ function taskShape(body){
   function walk(node,depth){
     if(node.type==='blockquote'||node.type==='code'||node.type==='html')return
     if(node.type==='list')depth++
-    if(node.type==='listItem'&&typeof node.checked==='boolean')rows.push([depth,node.checked,title(node.children[0]).trim()])
+    if(node.type==='listItem'&&typeof node.checked==='boolean')rows.push([depth,node.checked,!!node.cancelled,taskTitle(node)])
     node.children?.forEach(child=>walk(child,depth))
   }
   walk(tree(body),0)
@@ -207,17 +253,21 @@ export function moveTask(body,source,target,side) {
 }
 
 // Toggle and optionally stably partition this contiguous block only.
-export function toggleTask(body,pos,autoSort=true) {
+export function toggleTask(body,pos,autoSort=true,state) {
   const item=checklist(body).find(row=>row.pos===pos)
-  if(!item||!/[ xX]/.test(body[pos]||''))return null
-  const unsorted=body.slice(0,pos)+(item.done?' ':'x')+body.slice(pos+1)
-  const unchanged={from:pos,to:pos+1,insert:item.done?' ':'x',marker:pos-1,body:unsorted,unsorted,moved:false}
+  if(!item||!/[ xX-]/.test(body[pos]||''))return null
+  if(state===undefined)state=isPending(item)?'done':'pending'
+  const insert=state==='pending'?' ':state==='done'?'x':state==='cancelled'?'-':null
+  if(insert===null)return null
+  const unsorted=body.slice(0,pos)+insert+body.slice(pos+1)
+  const unchanged={from:pos,to:pos+1,insert,marker:pos-1,body:unsorted,unsorted,moved:false}
   const block=taskBlocks(unsorted).find(b=>b.rows.some(row=>row.marker===pos-1))
   const enabled=block?.mode==='on'||(block?.mode!=='off'&&autoSort)
   if(!enabled||!block||block.rows.length<2)return unchanged
   const {group,rows}=block
   const indices=rows.map(row=>group.rows.indexOf(row))
-  const sorted=[...indices.filter(i=>!group.rows[i].checked),...indices.filter(i=>group.rows[i].checked)]
+  const active=i=>!group.rows[i].checked&&!group.rows[i].cancelled
+  const sorted=[...indices.filter(active),...indices.filter(i=>!active(i))]
   const order=group.rows.map((_,i)=>i)
   indices.forEach((slot,i)=>{order[slot]=sorted[i]})
   if(order.every((value,i)=>value===i))return unchanged
@@ -227,7 +277,7 @@ export function toggleTask(body,pos,autoSort=true) {
 }
 
 export function normalize(body) {
-  if (!/^[ \t]*\[[ xX]\]/m.test(body)) return body
+  if (!/^[ \t]*\[[ xX-]\]/m.test(body)) return body
   const lines = new Set()
   function walk(node) {
     if (node.type === 'code' || node.type === 'blockquote' || node.type === 'inlineCode' || node.type === 'html') {
@@ -236,5 +286,5 @@ export function normalize(body) {
   }
   walk(tree(body))
   return body.split('\n').map((line,i)=>lines.has(i+1) ? line :
-    line.replace(/^([ \t]*)\[([ xX])\](?=\s|$)/,'$1- [$2]')).join('\n')
+    line.replace(/^([ \t]*)\[([ xX-])\](?=\s|$)/,'$1- [$2]')).join('\n')
 }

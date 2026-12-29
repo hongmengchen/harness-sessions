@@ -102,7 +102,7 @@ import {
   Save,
   SlidersHorizontal,
 } from 'lucide-react'
-import { checklist, normalize, setBlockSort, taskBlocks, toggleTask } from '../electron/note-markdown.mjs'
+import { checklist, isPending, normalize, setBlockSort, taskBlocks, taskProgress, toggleTask } from '../electron/note-markdown.mjs'
 import { installTaskSorting, sortableMarkers } from './task-sort.ts'
 import { captureTaskMotion } from './note-motion.ts'
 import { browserSourceOffset, noteTextPositions } from './note-caret.ts'
@@ -147,6 +147,10 @@ async function call(action: string, session: Partial<NoteMember> = {}, data: obj
 }
 const pending = new Map<string, Promise<unknown>>()
 const drafts = new Map<string, Draft>()
+// The list and the editor can show different members of the same shared note.
+// Route changes through the open document so its draft and undo history survive.
+type TaskChange = (row: NoteRow, pos: number) => void
+const taskEditors = new Map<string, TaskChange>()
 const localNoteListeners = new Set<(patch: NotePatch) => void>()
 const noteRefreshListeners = new Set<() => void>()
 
@@ -277,7 +281,7 @@ export function useNotebooks(query: string) {
         rows.flatMap((row) => {
           const sessions = row.sessions || [row]
           const marker = {
-            count: row.items.filter((item) => !item.done).length,
+            count: row.items.filter(isPending).length,
             hue: noteHue(row.noteId || row.provider + ':' + row.id),
             sessions,
           }
@@ -288,6 +292,8 @@ export function useNotebooks(query: string) {
   )
   async function toggle(row: NoteRow, pos: number) {
     try {
+      const editor = taskEditors.get(row.noteId)
+      if (editor) return editor(row, pos)
       const result = await queue(row.noteId || row.provider + ':' + row.id, () =>
         call('toggle', row, { revision: row.revision, noteId: row.noteId, pos }),
       )
@@ -317,13 +323,13 @@ export function NoteResults({
 }: {
   rows: NoteRow[]
   open: OpenNote
-  toggle: (row: NoteRow, pos: number) => void
+  toggle: TaskChange
   todo: boolean
   logo: (id: string) => React.ReactNode
 }) {
   const groups = new Map<string, { row: NoteRow; task: NoteTask | null }[]>()
   for (const row of rows) {
-    const items = todo ? row.items.filter((t) => !t.done) : [null]
+    const items = todo ? row.items.filter(isPending) : [null]
     if (!items.length) continue
     const group = row.workspace || '其他会话'
     if (!groups.has(group)) groups.set(group, [])
@@ -1149,6 +1155,30 @@ export function Notebook({
     clearTimeout(s.timer)
     s.timer = setTimeout(flush, 260)
   }
+  useLayoutEffect(() => {
+    if (!note?.noteId) return
+    const apply: TaskChange = (row, pos) => {
+      const s = state.current
+      const current = row.body !== undefined ? row.body === s.text : !s.dirty && row.revision === s.rev
+      if (!current || s.blocked || s.composing) throw Error('笔记正在修改，请稍后重试。')
+      const result = toggleTask(s.text, pos, autoSort)
+      if (!result) throw Error('待办已变化，请刷新。')
+      const view = input.current
+      if (view && !view.state.readOnly && view.state.doc.toString() === s.text) {
+        view.dispatch({
+          changes: { from: result.from, to: result.to, insert: result.insert },
+          userEvent: 'input.format.task',
+        })
+      } else {
+        change(result.body)
+      }
+      flush()
+    }
+    taskEditors.set(note.noteId, apply)
+    return () => {
+      taskEditors.delete(note.noteId)
+    }
+  }, [note, autoSort, key])
   function closeHistory() {
     setHistoryOpen(false)
     historyButton.current?.focus()
@@ -1235,13 +1265,14 @@ export function Notebook({
     )
   }, [capture, note])
   useEffect(() => {
-    if (!focus || !note || state.current.focus === focus || tab !== 'note') return
+    if (!focus || focus.pos === undefined || !note || state.current.focus === focus || tab !== 'note') return
+    const pos = focus.pos
     state.current.focus = focus
     requestAnimationFrame(() => {
       const root = input.current?.dom || panel.current
       const el =
-        root?.querySelector('[data-note-task-item="' + focus.pos + '"]') ||
-        root?.querySelector('[data-task="' + focus.pos + '"]')
+        root?.querySelector('[data-note-task-item="' + (pos - 1) + '"]') ||
+        root?.querySelector('[data-task="' + pos + '"]')
       if (!el) return
       el.scrollIntoView({ block: 'center' })
       el.querySelector('input')?.focus({ preventScroll: true })
@@ -1292,7 +1323,7 @@ export function Notebook({
     }
   }
   const items = React.useMemo(() => checklist(body), [body])
-  const done = items.filter((t) => t.done).length
+  const { done, total, cancelled } = taskProgress(items)
   const assetScope = JSON.stringify([key, note?.noteId, note?.sessions?.map((s) => s.provider + ':' + s.id)])
   const imageMenu = useNoteImageMenu(session, JSON.stringify([assetScope, tab, edit, source]))
   function size(n: number) {
@@ -1503,7 +1534,7 @@ export function Notebook({
             onClick={() => selectTab('note')}
           >
             <NotebookPen size={15} />
-            笔记{items.length > done && <b>{items.length - done}</b>}
+            笔记{total > done && <b>{total - done}</b>}
           </button>
           <button
             id="note-tab-links"
@@ -1590,8 +1621,9 @@ export function Notebook({
         {note && (
           <>
             <div className="note-tools">
-              <span>
-                {items.length ? '已完成 ' + done + ' / ' + items.length : edit ? '实时编辑' : '阅读模式'}
+              <span className="note-task-summary" role="status">
+                {total ? '已完成 ' + done + ' / ' + total : !cancelled && (edit ? '实时编辑' : '阅读模式')}
+                {cancelled > 0 && (total ? ' · ' : '') + '已取消 ' + cancelled}
               </span>
               <input
                 hidden
@@ -1675,7 +1707,7 @@ export function Notebook({
                 onClose={closeHistory}
               />
             )}
-            {!!items.length && <progress value={done} max={items.length} />}
+            {total > 0 && <progress aria-label="待办完成进度" value={done} max={total} />}
             <React.Suspense
               fallback={
                 <div className="note-editor-loading" role="status">

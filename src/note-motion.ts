@@ -2,8 +2,8 @@
 function rows(root: HTMLElement) {
   const found = new Map<string, Element>(),
     duplicates = new Set<string>()
-  for (const input of root.querySelectorAll('.note-task>input,.cm-task-checkbox')) {
-    const label = (input.getAttribute('aria-label') || '').replace(/^(取消完成 |完成 )/, '')
+  for (const input of root.querySelectorAll('.note-task>input,.cm-task-checkbox,.note-task-reopen')) {
+    const label = (input.getAttribute('aria-label') || '').replace(/^(取消完成 |完成 |已取消，恢复为未完成 )/, '')
     const row = input.closest('.note-task,.cm-line')
     if (!label || !row) continue
     if (found.has(label)) duplicates.add(label)

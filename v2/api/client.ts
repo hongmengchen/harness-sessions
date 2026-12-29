@@ -147,6 +147,7 @@ export interface NoteTask {
   pos: number;
   label: string;
   done: boolean;
+  cancelled?: boolean;
   start?: number;
 }
 
