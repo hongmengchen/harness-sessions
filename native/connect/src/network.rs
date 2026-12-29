@@ -68,7 +68,19 @@ fn receive(r: &mut impl Read, header: &str, max: usize) -> Result<Value> {
 pub(super) fn pair(dir: &Path, addr: SocketAddrV4) -> Result<()> {
     let c = read(dir)?;
     let local = c.address()?;
-    let mut stream = dial(*local.ip(), addr)?;
+    require_ready(dir, local)?;
+    if local == addr {
+        return Err("请输入另一台设备显示的地址".into());
+    }
+    let mut stream = dial(*local.ip(), addr).map_err(|e| {
+        if e == OFFLINE {
+            format!(
+                "无法连接 {addr}，请确认对方已允许配对、地址和端口正确，且两台设备能在局域网内互访"
+            )
+        } else {
+            e
+        }
+    })?;
     send(&mut stream, "CONNECT-PAIR/1", &json!(c.me()?))?;
     let public: Public = serde_json::from_value(
         receive(&mut stream, "CONNECT-PAIR/1", 10000).map_err(|_| "请先在另一台设备上允许配对")?,
@@ -88,6 +100,7 @@ fn incoming(dir: &Path, mut stream: TcpStream, ip: Ipv4Addr) -> Result<()> {
     let public: Public =
         serde_json::from_value(receive(&mut stream, "CONNECT-PAIR/1", 10000)?).map_err(err)?;
     let me = mutate(dir, |c| {
+        require_ready(dir, c.address()?)?;
         if c.open_until <= now() || !permitted(*c.address()?.ip(), ip) {
             return Err("配对已过期".into());
         }
@@ -257,12 +270,137 @@ pub(super) fn nearby(dir: &Path) -> Vec<Value> {
         .filter(|n| n["expires"].as_u64().unwrap_or(0) > now())
         .collect()
 }
-pub(super) fn warning(dir: &Path) -> String {
-    ["pair.error", "notes.error"]
-        .into_iter()
-        .filter_map(|key| fs::read_to_string(dir.join(key)).ok())
-        .collect::<Vec<_>>()
-        .join(" ")
+fn notes_addr(addr: SocketAddrV4) -> SocketAddrV4 {
+    SocketAddrV4::new(*addr.ip(), addr.port() + 1)
+}
+
+// Try a pair on the selected interface only. The actual listeners still need
+// to report success, since a port can be taken after this check.
+pub(super) fn free_pair(current: SocketAddrV4) -> Result<u16> {
+    let mut random = [0; 24];
+    SystemRandom::new().fill(&mut random).map_err(err)?;
+    let ports = std::iter::once(34760).chain(
+        random
+            .chunks_exact(2)
+            .map(|p| 20000 + u16::from_be_bytes([p[0], p[1]]) % 24000),
+    );
+    for port in ports.filter(|port| port.abs_diff(current.port()) > 1) {
+        let addr = SocketAddrV4::new(*current.ip(), port);
+        if let Ok(_first) = TcpListener::bind(addr) {
+            if TcpListener::bind(notes_addr(addr)).is_ok() {
+                return Ok(port);
+            }
+        }
+    }
+    Err("未找到连续的可用端口，请检查本机地址或手动指定端口".into())
+}
+
+fn bind_error(addr: SocketAddrV4, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    let reason = match e.kind() {
+        AddrInUse => "端口被占用或保留",
+        AddrNotAvailable => "本机地址已变化，请重新选择",
+        PermissionDenied => "系统拒绝使用此端口",
+        _ => "请检查本机地址和端口",
+    };
+    let code = e
+        .raw_os_error()
+        .map(|n| format!("（系统错误 {n}）"))
+        .unwrap_or_default();
+    format!("无法监听 {addr}，{reason}{code}")
+}
+
+fn service(dir: &Path, name: &str, addr: SocketAddrV4) -> (bool, Option<String>) {
+    let error = fs::read_to_string(dir.join(format!("{name}.error"))).ok();
+    let expected = addr.to_string();
+    if let Some(msg) = error
+        .as_ref()
+        .filter(|s| s.starts_with(&format!("无法监听 {expected}，")))
+    {
+        return (false, Some(msg.clone()));
+    }
+    // A stale marker alone must not report readiness after a worker exits.
+    let live = fs::OpenOptions::new()
+        .write(true)
+        .open(dir.join(format!("{name}.lock")))
+        .is_ok_and(|file| matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock)));
+    if !live {
+        return (false, None);
+    }
+    let ready = match fs::read_to_string(dir.join(format!("{name}.ready"))) {
+        Ok(bound) => bound == expected,
+        // Sessions 2.3.0 may own the shared lock without writing a marker.
+        Err(e) => {
+            e.kind() == std::io::ErrorKind::NotFound
+                && error.as_ref().is_none_or(|s| !s.starts_with("无法监听"))
+        }
+    };
+    (ready, error.filter(|s| ready && s.starts_with("自动发现")))
+}
+
+#[derive(Default)]
+pub(super) struct Status {
+    pub ready: bool,
+    pub notes_ready: bool,
+    pub conflict: bool,
+    pub warning: String,
+}
+pub(super) fn status(dir: &Path, addr: SocketAddrV4) -> Status {
+    let (pair, pair_error) = service(dir, "pair", addr);
+    let (notes_ready, notes_error) = service(dir, "notes", notes_addr(addr));
+    let conflict = (!pair && pair_error.is_some()) || notes_error.is_some();
+    // Discovery is optional; a user can still pair by typing the address.
+    let warning = if pair {
+        notes_error.or(pair_error)
+    } else {
+        pair_error.or(notes_error)
+    }
+    .unwrap_or_default();
+    Status {
+        ready: pair && !conflict,
+        notes_ready,
+        conflict,
+        warning,
+    }
+}
+pub(super) fn require_ready(dir: &Path, addr: SocketAddrV4) -> Result<()> {
+    let s = status(dir, addr);
+    if s.ready {
+        Ok(())
+    } else if !s.warning.is_empty() {
+        Err(s.warning)
+    } else {
+        Err("本机配对服务尚未就绪，请稍后重试".into())
+    }
+}
+
+fn failed(dir: &Path, c: &Config, addr: SocketAddrV4, e: &std::io::Error, diagnostic: &Path) {
+    let message = bind_error(addr, e);
+    if fs::read_to_string(diagnostic).ok().as_ref() != Some(&message) {
+        let _ = fs::write(diagnostic, message);
+    }
+    let Ok(base) = c.address() else { return };
+    let fallback = base.port() == PORT
+        && c.peers.is_empty()
+        && matches!(
+            e.kind(),
+            std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+        );
+    if fallback || c.open_until != 0 || c.pending.is_some() {
+        let _ = mutate(dir, |current| {
+            if current.address()? != base {
+                return Err("设置已更新".into());
+            }
+            current.open_until = 0;
+            current.pending = None;
+            if fallback && current.peers.is_empty() {
+                if let Ok(port) = free_pair(base) {
+                    current.change_port(port)?;
+                }
+            }
+            Ok(())
+        });
+    }
 }
 pub fn start(dir: PathBuf, handle: Option<Handle>) {
     thread::spawn(move || {
@@ -287,17 +425,22 @@ pub fn start(dir: PathBuf, handle: Option<Handle>) {
             if handle.is_some() {
                 addr.set_port(addr.port() + 1)
             }
-            let Ok(listener) = TcpListener::bind(addr) else {
-                let _ = fs::write(
-                    &diagnostic,
-                    format!("无法监听 {addr}，请重新选择地址或端口"),
-                );
-                continue;
-            };
-            if listener.set_nonblocking(true).is_err() {
-                continue;
+            let marker = dir.join(format!("{name}.ready"));
+            if !fs::metadata(&marker).is_ok_and(|file| file.len() == 0) {
+                let _ = fs::write(&marker, "");
             }
+            let listener = match TcpListener::bind(addr).and_then(|l| {
+                l.set_nonblocking(true)?;
+                Ok(l)
+            }) {
+                Ok(listener) => listener,
+                Err(e) => {
+                    failed(&dir, &c, addr, &e, &diagnostic);
+                    continue;
+                }
+            };
             let _ = fs::remove_file(&diagnostic);
+            let _ = fs::write(&marker, addr.to_string());
             let tag = &c.me().unwrap().id()[..16];
             let discovery = if handle.is_none() && !addr.ip().is_loopback() {
                 discover(addr, tag)
@@ -367,6 +510,7 @@ pub fn start(dir: PathBuf, handle: Option<Handle>) {
                     thread::sleep(Duration::from_millis(125))
                 }
             }
+            let _ = fs::remove_file(&marker);
             if let Some((daemon, _)) = discovery {
                 let _ = daemon.shutdown();
                 cache(&dir, "nearby.json", json!([]));

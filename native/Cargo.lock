@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "harness-sessions-native"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "harness-connect-transport",
  "harness-native-plugin",

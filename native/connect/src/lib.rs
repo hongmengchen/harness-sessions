@@ -78,6 +78,8 @@ struct Config {
     local: Option<Public>,
     key: Vec<u8>,
     bind: Option<Ipv4Addr>,
+    #[serde(default)]
+    previous_port: Option<u16>,
     peers: Vec<Peer>,
     open_until: u64,
     pending: Option<Pending>,
@@ -91,6 +93,14 @@ impl Config {
             self.bind.ok_or("设备互联未开启")?,
             self.me()?.port,
         ))
+    }
+    fn change_port(&mut self, port: u16) -> Result<()> {
+        let old = self.address()?;
+        self.previous_port = Some(old.port());
+        self.local.as_mut().ok_or("请先开启设备互联")?.port = port;
+        self.open_until = 0;
+        self.pending = None;
+        Ok(())
     }
     fn peer(&self, id: &str) -> Result<&Peer> {
         self.peers
@@ -215,12 +225,20 @@ pub fn manage(dir: &Path, action: &str, data: &Value) -> Result<Value> {
                 let me = c.local.as_mut().unwrap();
                 me.name = name.into();
                 me.port = addr.port();
+                c.previous_port = None;
                 c.bind = Some(*addr.ip());
                 c.pending = None;
                 c.open_until = 0;
                 Ok(())
             })?;
         }
+        "free-port" => mutate(dir, |c| {
+            let addr = c.address()?;
+            if addr != endpoint(field("address"))? {
+                return Err("本机地址已变化，请刷新后重试".into());
+            }
+            c.change_port(network::free_pair(addr)?)
+        })?,
         "disable" => mutate(dir, |c| {
             c.bind = None;
             c.pending = None;
@@ -228,7 +246,7 @@ pub fn manage(dir: &Path, action: &str, data: &Value) -> Result<Value> {
             Ok(())
         })?,
         "open" => mutate(dir, |c| {
-            c.address()?;
+            network::require_ready(dir, c.address()?)?;
             c.pending = None;
             c.open_until = now() + 120;
             Ok(())
@@ -277,7 +295,14 @@ pub fn manage(dir: &Path, action: &str, data: &Value) -> Result<Value> {
     };
     let peers:Vec<_>=c.peers.iter().map(|p|json!({"name":p.public.name,"id":p.public.id(),"address":SocketAddrV4::new(p.ip,p.public.port).to_string()})).collect();
     let addresses: Vec<_> = interfaces().into_iter().map(|(ip, _)| ip).collect();
-    Ok(
-        json!({"enabled":c.bind.is_some(),"addresses":addresses,"address":c.address().ok().map(|a|a.to_string()),"name":c.local.as_ref().map(|m|&m.name),"peers":peers,"pending":pending,"seconds":c.open_until.saturating_sub(now()),"nearby":network::nearby(dir),"warning":network::warning(dir)}),
-    )
+    let address = c.address().ok();
+    let status = address.map(|a| network::status(dir, a)).unwrap_or_default();
+    Ok(json!({
+        "enabled": c.bind.is_some(), "addresses": addresses,
+        "address": address.map(|a|a.to_string()), "previousPort":c.previous_port,
+        "name": c.local.as_ref().map(|m|&m.name), "peers":peers,
+        "pending":pending, "seconds": if status.ready {c.open_until.saturating_sub(now())} else {0},
+        "nearby":network::nearby(dir), "warning":status.warning,
+        "ready":status.ready, "notesReady":status.notes_ready,"listenFailed":status.conflict,
+    }))
 }
