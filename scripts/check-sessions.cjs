@@ -510,6 +510,7 @@ app.whenReady().then(async()=>{
  await wait(editing)
  await js(`document.querySelector('.session-search input').focus()`)
  await press('Enter',['control'])
+ await js('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))')
  assert.ok(await js(`!!document.querySelector('.note-editor')&&document.activeElement.matches('.session-search input')`),'search keeps its keyboard behavior')
  await js(`document.querySelector('.note-editor .cm-content').focus()`)
  await press('Enter',['control'])

@@ -1027,6 +1027,12 @@ export function Notebook({
   const dragDepth = useRef(0),
     tabButtons = useRef<Record<string, HTMLButtonElement | null>>({})
   const handledKeyboard = useRef<KeyboardRequest | null>(null)
+  const focusAfterSwitch = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusAfterSwitch.current) return
+    focusAfterSwitch.current = false
+    input.current?.focus()
+  }, [edit])
   const viewScroll = useRef(0)
   const readCaret = useRef<{ key: string; body: string; at: number } | null>(null)
   const [caretStyle, showCaret] = useState<React.CSSProperties | null>(null)
@@ -1345,11 +1351,13 @@ export function Notebook({
   }
   function switchView(next: boolean, focusEditor = false) {
     flush()
+    // Restore focus as part of the mode change. A later animation frame
+    // could steal focus back after the user has moved to search.
+    focusAfterSwitch.current = focusEditor
     editing(next)
     try {
       localStorage.setItem('note.readMode', next ? 'false' : 'true')
     } catch {}
-    if (focusEditor) requestAnimationFrame(() => input.current?.focus())
   }
   function selectTab(next: string) {
     if (tab === 'note' && next !== 'note') {
