@@ -949,7 +949,7 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
         setSessionDrag(payload)
         e.dataTransfer.effectAllowed = 'link'
         e.dataTransfer.setData(SESSION_DRAG_TYPE, JSON.stringify(payload))
-        e.dataTransfer.setData('text/plain', session.title || session.id)
+        // Only the in-app identity is needed. Do not expose titles to other drop targets.
         setDragging(true)
       }}
       onDragEnd={() => {

@@ -1349,7 +1349,7 @@ export function Notebook({
     try {
       localStorage.setItem('note.readMode', next ? 'false' : 'true')
     } catch {}
-    if (focusEditor && next) requestAnimationFrame(() => input.current?.focus())
+    if (focusEditor) requestAnimationFrame(() => input.current?.focus())
   }
   function selectTab(next: string) {
     if (tab === 'note' && next !== 'note') {
@@ -1692,6 +1692,7 @@ export function Notebook({
                   state.current.composing = active
                 }}
                 loadAsset={(src) => call('asset', session, { src })}
+                onJump={(href, origin) => jump(href, origin ?? (note.meta?.provider ? note.meta : session))}
               />
             </React.Suspense>
             <footer>

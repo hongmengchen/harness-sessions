@@ -1,3 +1,4 @@
+import type { Identity, Jump } from './types'
 import type { Text, Extension } from '@codemirror/state'
 import type { DecorationSet, ViewUpdate } from '@codemirror/view'
 import type { Block } from '../electron/note-markdown.mjs'
@@ -18,6 +19,7 @@ interface NoteEditorProps {
   onTableChange: () => void
   onComposition: (active: boolean) => void
   loadAsset: LoadAsset
+  onJump: Jump
   editorRef: React.RefObject<NoteView | null>
 }
 import React, { useLayoutEffect, useRef, useState } from 'react'
@@ -388,7 +390,33 @@ class NoteTask extends WidgetType {
   }
 }
 
-function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Option, isReadOnly: Option) {
+// Render only local session anchors created by "摘录". Other Markdown links
+// keep their original editor behavior. Never navigate the WebView to an URL.
+class NoteSource extends WidgetType {
+  constructor(
+    readonly href: string,
+    readonly label: string,
+    readonly origin: Identity | undefined,
+    readonly jump: Jump,
+  ) {
+    super()
+  }
+  eq(other: NoteSource) {
+    return this.href === other.href && this.label === other.label &&
+      this.origin?.id === other.origin?.id && this.origin?.provider === other.origin?.provider
+  }
+  toDOM() {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'original'
+    button.textContent = this.label + ' ↗'
+    button.title = '查看会话原文'
+    button.addEventListener('click', () => this.jump(this.href, this.origin))
+    return button
+  }
+}
+
+function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Option, isReadOnly: Option, jump: Jump) {
   // Keep the table surface so an in-progress cell can be committed on save.
   const tables = {
     name: 'session-note-tables',
@@ -399,8 +427,6 @@ function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Opt
       armedTableField,
       tableArmedHighlight,
       tableV2Sync(table),
-      tableV2Interaction(table),
-      tableV2HoverControls(),
     ],
   }
   const modules = mergeExtensions([tables, highlightExtension])
@@ -468,6 +494,26 @@ function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Opt
           ...(spaceFollows ? { atomicTo: ctx.to + 1 } : {}),
         }
       },
+      Link: (ctx) => {
+        const link = ctx.node.getChild('URL')
+        if (!link) return { paint: 'none' }
+        const href = ctx.state.sliceDoc(link.from, link.to)
+        const match = /^(#source-[af]-[0-9a-f]{64})(?:-(codex|claude|antigravity)-(.+))?$/.exec(href)
+        if (!match) return { paint: 'none' }
+        let origin: Identity | undefined
+        if (match[2]) {
+          try {
+            origin = { provider: match[2], id: decodeURIComponent(match[3]) }
+          } catch {
+            return { paint: 'none' }
+          }
+        }
+        const label = ctx.state.sliceDoc(ctx.from, link.from).slice(1, -2) || '回到原文'
+        return {
+          paint: 'widget',
+          deco: Decoration.replace({ widget: new NoteSource(match[1], label, origin, jump) }),
+        }
+      },
       Image: (ctx) => {
         const url = ctx.node.getChild('URL'),
           label = ctx.node.getChild('LinkLabel')
@@ -477,6 +523,16 @@ function liveExtensions(load: LoadAsset, table: InlineCellSurface, autoSort: Opt
         return { paint: 'widget', deco: Decoration.replace({ widget: new NoteImage(src, alt, load, isReadOnly) }) }
       },
     }),
+  ]
+}
+
+// The table package owns a separate plaintext editor and document-level
+// keyboard listeners. CodeMirror's readOnly flag alone cannot disable those.
+function interactionMode(table: InlineCellSurface, live: boolean, readOnly: boolean): Extension {
+  return [
+    EditorState.readOnly.of(readOnly),
+    EditorView.editable.of(!readOnly),
+    live && !readOnly ? [tableV2Interaction(table), tableV2HoverControls()] : [],
   ]
 }
 
@@ -511,6 +567,7 @@ export function NoteEditor({
   onTableChange,
   onComposition,
   loadAsset,
+  onJump,
   editorRef,
 }: NoteEditorProps) {
   const parent = useRef<HTMLDivElement>(null)
@@ -525,6 +582,7 @@ export function NoteEditor({
     onTableChange,
     onComposition,
     loadAsset,
+    onJump,
   }
   const latest = useRef(callbacks)
   latest.current = callbacks
@@ -542,6 +600,7 @@ export function NoteEditor({
         table.current,
         () => latest.current.autoSort === true,
         () => latest.current.readOnly === true,
+        (href, origin) => latest.current.onJump(href, origin),
       ),
       source: [markdown({ base: markdownLanguage }), keymap.of([...defaultKeymap, ...historyKeymap])],
     }
@@ -555,9 +614,9 @@ export function NoteEditor({
           history(),
           EditorView.lineWrapping,
           placeholder('记录决定、下一步或暂缓原因…\n\n输入 - [ ] 添加待办，或粘贴截图'),
-          EditorView.contentAttributes.of({ 'aria-label': 'Markdown 笔记', spellcheck: 'false' }),
+          EditorView.contentAttributes.of({ 'aria-label': 'Markdown 笔记', spellcheck: 'false', tabindex: '0' }),
           modes.current.of(extensions.current![mode]),
-          roCompartment.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+          roCompartment.current.of(interactionMode(table.current!, mode === 'live', readOnly)),
           Prec.highest(
             keymap.of([
               {
@@ -586,10 +645,6 @@ export function NoteEditor({
               event.preventDefault()
               latest.current.onImage(image)
               return true
-            },
-            blur() {
-              latest.current.onBlur()
-              return false
             },
           }),
           EditorView.updateListener.of((update) => {
@@ -667,32 +722,37 @@ export function NoteEditor({
     if (view) syncDocument(view, latest.current.readValue())
   }, [value])
   useLayoutEffect(() => {
-    viewRef.current?.dispatch({ effects: modes.current.reconfigure(extensions.current![mode]) })
-  }, [mode])
-  useLayoutEffect(() => {
     const view = viewRef.current
     if (!view) return
-    if (readOnly) view.commitNoteTable?.(false)
+    if (readOnly || mode === 'source') view.commitNoteTable?.(false)
     view.dispatch({
-      effects: roCompartment.current.reconfigure([
-        EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly),
-      ]),
+      effects: [
+        modes.current.reconfigure(extensions.current![mode]),
+        roCompartment.current.reconfigure(interactionMode(table.current!, mode === 'live', readOnly)),
+      ],
     })
-  }, [readOnly])
+  }, [readOnly, mode])
   return (
     <div
       ref={parent}
       className="note-editor"
       data-readonly={readOnly ? 'true' : 'false'}
-      onBlur={() => latest.current.onBlur()}
+      onBlur={(event) => {
+        // Moving into a cell and restoring it after save both blur the
+        // previous element. Wait until the table has finished committing
+        // before checking focus, or the same edit can be applied twice.
+        const editor = event.currentTarget
+        queueMicrotask(() => {
+          if (editor.isConnected && !editor.contains(editor.ownerDocument.activeElement)) latest.current.onBlur()
+        })
+      }}
       onCompositionStartCapture={() => latest.current.onComposition(true)}
       onCompositionEndCapture={() => latest.current.onComposition(false)}
       onInputCapture={(e) => {
         if (
           !latest.current.readOnly &&
           e.target instanceof Element &&
-          e.target.closest('.cm-tablev2-editing [contenteditable]')
+          e.target.closest('.cm-table-widget [contenteditable]')
         )
           latest.current.onTableChange()
       }}

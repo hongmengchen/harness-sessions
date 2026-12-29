@@ -83,7 +83,7 @@
 .note-editor .cm-scroller{overflow:auto;scrollbar-gutter:stable;padding:16px 19px 28px;font-family:inherit}
 .note-editor[data-readonly=true] .cm-cursor,.note-editor[data-readonly=true] .note-image-resize-handle,.note-editor[data-readonly=true] .note-task-grip,.note-editor[data-readonly=true] .note-block-controls{display:none}
 .note-editor[data-readonly=true] .cm-task-checkbox{pointer-events:none;opacity:.65;cursor:default}
-.note-editor[data-readonly=true] .cm-tablev2-editing [contenteditable]{pointer-events:none}
+.note-editor[data-readonly=true] .cm-table-widget [contenteditable]{pointer-events:none}
 .note-editor .cm-content{max-width:none;padding:0;font-family:inherit;font-size:14px;line-height:1.8;overflow-wrap:anywhere}
 .note-editor .cm-editor .cm-content,.note-editor .cm-editor .cm-table-widget [contenteditable]{caret-color:var(--ink)}
 .note-editor .cm-editor .cm-cursor,.note-editor .cm-editor .cm-dropCursor{border-left-color:var(--ink)}
