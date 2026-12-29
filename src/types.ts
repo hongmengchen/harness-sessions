@@ -33,6 +33,8 @@ export type NotePatch = {
   items: NoteTask[]
   body: string
   noteId?: string
+  linkId?: string
+  shared?: boolean
   sessions?: NoteMember[]
 }
 export type ProjectRequest = {

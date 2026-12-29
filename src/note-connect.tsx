@@ -1,15 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Monitor, Unlink, RefreshCw } from 'lucide-react'
 import { invoke } from '../v2/api'
+import { NoteMarker, shortNoteId } from './note-marker'
 import type { NoteDocument, NoteMember } from '../v2/api/client'
 
 type Peer = { id: string; name: string }
-type Shared = { share: string; title: string; writable: boolean }
+type Shared = { share: string; title: string; writable: boolean; linkId?: string }
 type State = {
   enabled: boolean
   warning: string
   peers: Peer[]
-  bound: { noteId: string; peer: string } | null
+  bound: { noteId: string; peer: string; linkId?: string } | null
   grants: (Shared & { peer: string; active: boolean })[]
 }
 type Props = {
@@ -42,6 +43,36 @@ export function DeviceNotes({ session, note, prepare, onChanged, onShared }: Pro
     }).catch((e) => { if (active) report(String(e)) })
     return () => { active = false }
   }, [session.provider, session.id])
+  // Refresh labels only. A background update must never reset the selected
+  // device, a shared-note search or permission changes being edited.
+  useEffect(() => {
+    if (!data?.enabled || !data.peers.length) return
+    let active = true, reading = false
+    async function refreshNames() {
+      if (document.hidden || reading) return
+      reading = true
+      try {
+        const { peers } = await call('peers') as unknown as Pick<State, 'peers'>
+        if (!active || !Array.isArray(peers)) return
+        const names = new Map(peers.map(p => [p.id, p.name]))
+        setData(prev => {
+          if (!prev || !prev.peers.some(p => names.has(p.id) && names.get(p.id) !== p.name)) return prev
+          return { ...prev, peers: prev.peers.map(p => ({ ...p, name: names.get(p.id) ?? p.name })) }
+        })
+      } catch {
+        // Keep the last known names if a service is restarting.
+      } finally {
+        reading = false
+      }
+    }
+    const timer = window.setInterval(refreshNames, 1000)
+    document.addEventListener('visibilitychange', refreshNames)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refreshNames)
+    }
+  }, [session.provider, session.id, data?.enabled, data?.peers.length])
   useEffect(() => {
     setTitle(current?.title ?? '')
     setWrite(current?.writable ?? false)
@@ -74,6 +105,7 @@ export function DeviceNotes({ session, note, prepare, onChanged, onShared }: Pro
     <section className="note-links device-notes" id="note-panel-links" role="tabpanel" aria-labelledby="note-tab-links">
       <div className="device-heading">
         <Monitor size={15} /> Harness Connect
+        {(data?.bound || note?.body.trim()) && <NoteMarker id={data?.bound?.linkId ?? note?.linkId} />}
         <button type="button" disabled={busy} title="刷新设备" onClick={() => run('status')}><RefreshCw size={14}/></button>
       </div>
       {error && <p className="note-link-error" role="alert">{error}</p>}
@@ -96,11 +128,11 @@ export function DeviceNotes({ session, note, prepare, onChanged, onShared }: Pro
           {canBind ? <>
             <p>关联后，在此会话中直接读写对方授权的笔记。请保持源设备的会话服务运行。</p>
             <button type="button" className="device-primary" disabled={busy} onClick={() => run('list')}>{notes ? '刷新共享笔记' : '查看共享笔记'}</button>
-            {notes && notes.length > 0 && <input aria-label="搜索共享笔记" placeholder="搜索共享笔记" value={query} onChange={e=>search(e.target.value)}/>}
+            {notes && notes.length > 0 && <input aria-label="搜索共享笔记" placeholder="搜索标题或笔记标识" value={query} onChange={e=>search(e.target.value)}/>}
             {notes && notes.length === 0 && <p>对方尚未向本机共享笔记。</p>}
-            {notes?.filter(n=>n.title.toLowerCase().includes(query.trim().toLowerCase())).map(n=>
+            {notes?.filter(n=>(n.title+' '+shortNoteId(n.linkId)).toLowerCase().includes(query.trim().toLowerCase())).map(n=>
               <div key={n.share} className="device-line">
-                <div>{n.title}<small>{n.writable ? '可编辑' : '只读'}</small></div>
+                <div><NoteMarker id={n.linkId} />{n.title}<small>{n.writable ? '可编辑' : '只读'}</small></div>
                 <button type="button" disabled={busy} onClick={()=>run('bind',{share:n.share})}>关联</button>
               </div>)}
           </> : <>

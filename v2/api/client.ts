@@ -159,6 +159,9 @@ export interface NoteRow {
   revision: string;
   items: NoteTask[];
   noteId: string;
+  linkId?: string;
+  shared?: boolean;
+  referenceOnly?: boolean;
   updated?: number;
   sessions?: NoteMember[];
   body?: string;
@@ -180,6 +183,7 @@ export interface NoteDocument {
   items: NoteTask[];
   reviewed: boolean;
   shared?: boolean;
+  linkId?: string;
   remote?: NoteDocumentRemote;
   noteId: string;
   sessions: NoteMember[];

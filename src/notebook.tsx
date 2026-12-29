@@ -16,7 +16,7 @@ import type {
 import type { Components } from 'react-markdown'
 import type { Element as MarkdownElement } from 'hast'
 
-type Marker = { count: number; hue: number; sessions: NoteMember[] }
+type Marker = Pick<NoteRow, 'linkId' | 'shared' | 'referenceOnly'> & { count: number; hue: number; sessions: NoteMember[] }
 type NotebookProps = LinkProps & {
   session: Session
   tab: string
@@ -39,6 +39,7 @@ type NoteLinksProps = LinkProps & {
   dropped: Partial<Identity> | null
   prepare: () => Promise<{ revision?: string; noteId?: string }>
   clearDrop: () => void
+  onChanged: () => void
 }
 type HistoryProps = {
   session: Session
@@ -110,6 +111,7 @@ import { useNoteImageMenu, getSavedImageWidth, saveImageWidth } from './note-ima
 import { ipcMessage as reason } from './api.ts'
 import { notebookError, normalizeNotes } from './notebook-data.mts'
 import { DeviceNotes } from './note-connect'
+import { NoteMarker, noteHue, shortNoteId } from './note-marker'
 import './notebook.css'
 
 const NoteEditor = React.lazy(() => import('./note-editor.tsx').then((m) => ({ default: m.NoteEditor })))
@@ -161,11 +163,6 @@ function emitLocalNote(patch: NotePatch) {
 function emitNotesRefresh() {
   for (const fn of noteRefreshListeners) fn()
 }
-function noteHue(value: string) {
-  let hash = 0
-  for (const char of value) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0
-  return hash % 360
-}
 
 // Serialize writes per session even when React switches to a different reader.
 function queue<T>(key: string, work: () => Promise<T> | T) {
@@ -186,7 +183,7 @@ export function useNotebooks(query: string) {
   const [error, report] = useState('')
   useEffect(() => {
     const refresh = () => bump((n) => n + 1)
-    const applyLocal = ({ session, noteId, items, sessions, body }: NotePatch) => {
+    const applyLocal = ({ session, noteId, linkId, shared, items, sessions, body }: NotePatch) => {
       if (!session || !Array.isArray(items)) return
       const targetKey = session.provider + ':' + session.id
       setRows((prev) => {
@@ -199,6 +196,9 @@ export function useNotebooks(query: string) {
           const cur = prev[idx]
           const nextRow = {
             ...cur,
+            linkId: linkId ?? cur.linkId,
+            shared: shared ?? cur.shared,
+            referenceOnly: false,
             items,
             ...(body !== undefined ? { body } : {}),
             ...(Array.isArray(sessions) && sessions.length ? { sessions } : {}),
@@ -216,6 +216,8 @@ export function useNotebooks(query: string) {
             title: session.title,
             workspace: session.workspace,
             noteId: noteId || targetKey,
+            linkId,
+            shared,
             sessions: Array.isArray(sessions) && sessions.length ? sessions : [session],
             items,
             body: body || '',
@@ -283,7 +285,10 @@ export function useNotebooks(query: string) {
           const sessions = row.sessions || [row]
           const marker = {
             count: row.items.filter(isPending).length,
-            hue: noteHue(row.noteId || row.provider + ':' + row.id),
+            hue: noteHue(row.linkId || row.noteId || row.provider + ':' + row.id),
+            linkId: row.linkId,
+            shared: row.shared,
+            referenceOnly: row.referenceOnly,
             sessions,
           }
           return sessions.map((s) => [s.provider + ':' + s.id, marker])
@@ -302,6 +307,8 @@ export function useNotebooks(query: string) {
         emitLocalNote({
           session: row,
           noteId: result.noteId || row.noteId,
+          linkId: result.linkId,
+          shared: !!(result.shared || result.remote),
           sessions: result.sessions || row.sessions,
           items: checklist(result.body),
           body: result.body,
@@ -312,7 +319,8 @@ export function useNotebooks(query: string) {
       report(reason(e))
     }
   }
-  return { rows: query ? matches : rows, allRows: rows, loaded, markers, error, toggle }
+  const visible = useMemo(() => rows.filter(row => !row.referenceOnly), [rows])
+  return { rows: query ? matches : visible, allRows: rows, loaded, markers, error, toggle }
 }
 
 export function NoteResults({
@@ -627,6 +635,7 @@ function NoteLinks({
   active,
   dropped,
   clearDrop,
+  onChanged,
   dragging,
 }: NoteLinksProps) {
   const [query, setQuery] = useState('')
@@ -671,7 +680,9 @@ function NoteLinks({
       clearTimeout(timer)
     }
   }, [active, query])
-  const members = note.sessions || [session]
+  const markers = React.useContext(Markers)
+  const members = (note.sessions || [session]).map(m => m.title ? m :
+    candidates.find(s => s.provider === m.provider && s.id === m.id) ?? m)
   const ids = new Set(members.map((s) => s.provider + ':' + s.id))
   const memberKeys = members.map((s) => s.provider + ':' + s.id).join('|')
   const term = query.trim().toLocaleLowerCase()
@@ -681,7 +692,7 @@ function NoteLinks({
     .filter(
       (s) =>
         !ids.has(s.provider + ':' + s.id) &&
-        [s.title, s.workspace, s.id].some((v) =>
+        [s.title, s.workspace, s.id, shortNoteId(markers[s.provider + ':' + s.id]?.linkId)].some((v) =>
           String(v || '')
             .toLocaleLowerCase()
             .includes(term),
@@ -715,6 +726,7 @@ function NoteLinks({
       await call(action, session, { ...(await prepare()), other })
       setNotice(action === 'link' ? '已关联 ' + (other.title || '会话') : '已移除关联')
       emitNotesRefresh()
+      onChanged()
     } catch (e) {
       focusIndex.current = null
       setError(reason(e))
@@ -775,11 +787,12 @@ function NoteLinks({
     >
       <div className="note-links-heading">
         已关联 <span>{members.length}</span>
+        {(members.length > 1 || note.remote || note.shared || note.body.trim()) && <NoteMarker id={note.linkId} />}
       </div>
       <ul ref={list} aria-label="已关联的会话">
         {members.map((member, index) => {
           const current = member.provider === session.provider && member.id === session.id
-          const original = member.provider === note.meta?.provider && member.id === note.meta?.id
+          const original = !note.remote && member.provider === note.meta?.provider && member.id === note.meta?.id
           return (
             <li key={member.provider + ':' + member.id}>
               <button
@@ -818,7 +831,7 @@ function NoteLinks({
           ref={input}
           type="search"
           aria-label="搜索要关联的会话"
-          placeholder="搜索标题或目录"
+          placeholder="搜索标题、目录或笔记标识"
           maxLength={300}
           value={query}
           onChange={(e) => {
@@ -857,6 +870,7 @@ function NoteLinks({
                 {option.provider} · {option.workspace || '未知目录'}
               </small>
             </span>
+            <NoteMarker id={markers[option.provider + ':' + option.id]?.linkId} />
             <span>关联</span>
           </button>
         ))}
@@ -1017,12 +1031,13 @@ export function Notebook({
   const key = session.key
   const [note, setNote] = useState<NoteDocument | null>(null)
   const [body, display] = useState('')
-  const [otherDevices, showDevices] = useState(false)
+  const [otherDevices, showDevices] = useState<boolean>()
   const [editingEnabled, editing] = useState(() => localStorage.getItem('note.readMode') !== 'true')
   const [source, showSource] = useState(false)
   const [error, report] = useState('')
   const [saving, status] = useState(false)
   const remote = note?.remote
+  const devicePanel = otherDevices ?? !!remote
   const readOnly = !!remote && (!remote.writable || !!error)
   const edit = editingEnabled && !readOnly
   const watch = !!remote || !!note?.shared
@@ -1096,6 +1111,8 @@ export function Notebook({
     emitLocalNote({
       session,
       noteId: n.noteId,
+      linkId: n.linkId,
+      shared: !!(n.shared || n.remote),
       sessions: n.sessions,
       items: checklist(n.body || ''),
       body: n.body || '',
@@ -1131,6 +1148,8 @@ export function Notebook({
         emitLocalNote({
           session,
           noteId: n.noteId,
+          linkId: n.linkId,
+          shared: !!(n.shared || n.remote),
           sessions: n.sessions,
           items: checklist(s.text || ''),
           body: s.text || '',
@@ -1159,7 +1178,8 @@ export function Notebook({
       display(text)
       status(!s.blocked)
     }
-    emitLocalNote({ session, noteId: s.noteId, sessions: note?.sessions, items: checklist(text), body: text })
+    emitLocalNote({ session, noteId: s.noteId, linkId: note?.linkId, shared: !!(note?.shared || remote),
+      sessions: note?.sessions, items: checklist(text), body: text })
     clearTimeout(s.timer)
     s.timer = setTimeout(flush, 260)
   }
@@ -1444,7 +1464,6 @@ export function Notebook({
         if (isSessionDrag(e)) {
           e.preventDefault()
           dragDepth.current++
-          if (remote) return
           showDevices(false)
           setDragging(true)
           if (tab !== 'links') selectTab('links')
@@ -1467,7 +1486,7 @@ export function Notebook({
         e.preventDefault()
         dragDepth.current = 0
         setDragging(false)
-        if (remote) return
+        showDevices(false)
         const fallback = activeSessionDrag
         activeSessionDrag = null
         try {
@@ -1647,8 +1666,9 @@ export function Notebook({
       >
         {note && (
           <>
-            {note.shared && <div className="remote-origin"><span>已共享 · 在「关联」中管理设备权限</span></div>}
+            {note.shared && <div className="remote-origin"><NoteMarker id={note.linkId} /><span>已共享 · 在「关联」中管理设备权限</span></div>}
             {remote && <div className="remote-origin" title={remote.title}>
+              <NoteMarker id={note.linkId} />
               <span>{remote.device} · {remote.title}</span><b>{error ? '待确认' : remote.writable ? '可编辑' : '只读'}</b>
             </div>}
             <div className="note-tools">
@@ -1800,10 +1820,10 @@ export function Notebook({
         )}
       </section>
       {tab === 'links' && <div className="device-tabs">
-        <button type="button" disabled={!!remote} aria-pressed={!otherDevices && !remote} onClick={()=>showDevices(false)}>本机</button>
-        <button type="button" aria-pressed={otherDevices || !!remote} onClick={()=>showDevices(true)}>其他设备</button>
+        <button type="button" aria-pressed={!devicePanel} onClick={()=>showDevices(false)}>本机</button>
+        <button type="button" aria-pressed={devicePanel} onClick={()=>showDevices(true)}>其他设备</button>
       </div>}
-      {tab === 'links' && (otherDevices || remote) ? (
+      {tab === 'links' && devicePanel ? (
         <DeviceNotes key={key} session={session} note={note}
           prepare={async () => {
             flush()
@@ -1812,7 +1832,10 @@ export function Notebook({
               throw Error('请先处理未保存的草稿')
             return { revision: state.current.rev, noteId: state.current.noteId }
           }}
-          onShared={(shared) => setNote(prev => prev ? { ...prev, shared } : null)}
+          onShared={(shared) => {
+            setNote(prev => prev ? { ...prev, shared } : null)
+            emitNotesRefresh()
+          }}
           onChanged={(bound) => {
             state.current.initialized = false
             setNote(null)
@@ -1830,6 +1853,7 @@ export function Notebook({
         <NoteLinks
           {...{ session, note, candidates, searchSessions, openSession, dropped, dragging }}
           active={tab === 'links'}
+          onChanged={() => retry(n => n + 1)}
           clearDrop={() => setDropped(null)}
           prepare={async () => {
             flush()

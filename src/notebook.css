@@ -51,6 +51,9 @@
 .note-links{flex:1;min-height:0;min-width:0;overflow:auto;padding:16px;font-size:12px}
 .note-links-heading{display:flex;align-items:center;gap:6px;margin:0 3px 6px;color:var(--ink);font-weight:600}
 .note-links-heading span{color:var(--muted);font-weight:400}
+.notebook .note-marker{display:inline-flex;flex:none;align-items:center;gap:4px;border-radius:5px;padding:2px 6px;background:oklch(.78 .12 var(--note-hue));color:#181a1e;font:600 11px/1.45 ui-monospace,Consolas,monospace;white-space:nowrap;vertical-align:middle}
+.note-links-heading .note-marker{margin-left:auto}
+.device-line .note-marker{margin-right:6px}
 .note-links p{margin:6px 3px;color:var(--muted);line-height:1.5}
 .note-links .note-link-error{color:var(--warn)}
 .note-links .note-link-status{color:var(--accent)}

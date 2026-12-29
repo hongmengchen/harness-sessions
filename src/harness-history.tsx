@@ -76,6 +76,7 @@ import {
   useNotebooks,
 } from './notebook.tsx'
 import { pinnedNoteSessions } from './note-pins.mts'
+import { shortNoteId } from './note-marker'
 import { NotebookPen, Link2, ListChecks, SquareTerminal, Ellipsis, PanelLeftClose, PanelRight } from 'lucide-react'
 import brand from '../assets/icon.svg'
 import './harness-history.css'
@@ -927,11 +928,11 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
   ]
     .filter((value) => !!value)
     .join(' · ')
-  const shared = marker?.sessions.length > 1
+  const shared = marker?.shared || marker?.sessions.length > 1
   const noteLabel =
     marker &&
     [
-      shared
+      marker.referenceOnly ? '远程关联笔记' : shared
         ? '共享笔记：' +
           marker.sessions
             .slice(0, 3)
@@ -939,8 +940,9 @@ function SessionRow({ session, selected, selectSession, project, onContextMenu }
             .join('、') +
           (marker.sessions.length > 3 ? '等 ' + marker.sessions.length + ' 个会话' : '')
         : '有笔记',
-      marker.count ? marker.count + ' 项待办' : '无未完成待办',
-    ].join(' · ')
+      shared && shortNoteId(marker.linkId),
+      !marker.referenceOnly && (marker.count ? marker.count + ' 项待办' : '无未完成待办'),
+    ].filter(Boolean).join(' · ')
   return (
     <button
       className={'session-row' + (dragging ? ' is-dragging' : '')}

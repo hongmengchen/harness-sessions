@@ -1472,7 +1472,7 @@ impl Handler for Service {
         let res = self.handle(m, a);
         let duration = start.elapsed();
         let frequently = matches!(m, "harness-list" | "harness-inspect" | "session.signals" | "session.reminder")
-            || (m == "note-connect" && matches!(a.first().and_then(Value::as_str), Some("status" | "list")))
+            || (m == "note-connect" && matches!(a.first().and_then(Value::as_str), Some("status" | "list" | "peers")))
             || (m == "notebook" && matches!(a.first().and_then(Value::as_str), Some("get" | "summary" | "list" | "asset" | "reminder")));
         match &res {
             Err(e) => self.log(Level::Error, &format!("{m} ({} ms): {e}", duration.as_millis())),

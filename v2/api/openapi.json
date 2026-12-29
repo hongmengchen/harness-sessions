@@ -2207,6 +2207,15 @@
           "noteId": {
             "type": "string"
           },
+          "linkId": {
+            "type": "string"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "referenceOnly": {
+            "type": "boolean"
+          },
           "updated": {
             "type": "integer"
           },
@@ -2256,6 +2265,9 @@
           },
           "shared": {
             "type": "boolean"
+          },
+          "linkId": {
+            "type": "string"
           },
           "remote": {
             "type": "object",

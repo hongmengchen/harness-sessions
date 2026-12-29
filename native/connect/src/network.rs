@@ -18,6 +18,7 @@ use std::{
 const SERVICE: &str = "_hmck-connect._tcp.local.";
 const OFFLINE: &str = "设备离线或连接失败，请检查设备互联和源端会话服务";
 const REQUEST: &str = "POST /v1/notes HTTP/1.1\r\nHost: connect.local";
+const NAME_REQUEST: &str = "POST /v1/device-name HTTP/1.1\r\nHost: connect.local";
 const RESPONSE: &str = "HTTP/1.1 200 OK";
 pub type Handle = Arc<dyn Fn(&str, &str, Value) -> Result<Value> + Send + Sync>;
 
@@ -109,7 +110,30 @@ fn incoming(dir: &Path, mut stream: TcpStream, ip: Ipv4Addr) -> Result<()> {
     })?;
     send(&mut stream, "CONNECT-PAIR/1", &json!(me))
 }
-fn serve(dir: &Path, s: TcpStream, handle: &Handle) -> Result<()> {
+// The pairing port accepts the original pairing preamble or a TLS handshake.
+// Only a verified connection can exchange names, even while pairing is open.
+fn device_connection(
+    dir: &Path,
+    stream: TcpStream,
+    ip: Ipv4Addr,
+    attempts: &AtomicUsize,
+) -> Result<()> {
+    let mut first = [0];
+    if stream.peek(&mut first).map_err(err)? != 1 {
+        return Err(OFFLINE.into());
+    }
+    match first[0] {
+        b'C' => incoming(dir, stream, ip),
+        0x16 => {
+            serve(dir, stream, None)?;
+            // Authenticated name exchanges do not consume the pairing quota.
+            attempts.fetch_sub(1, Ordering::Relaxed);
+            Ok(())
+        }
+        _ => Err("无法识别设备请求".into()),
+    }
+}
+fn serve(dir: &Path, s: TcpStream, handle: Option<&Handle>) -> Result<()> {
     let c = read(dir)?;
     if c.peers.is_empty() {
         return Err("无已配对设备".into());
@@ -135,7 +159,10 @@ fn serve(dir: &Path, s: TcpStream, handle: &Handle) -> Result<()> {
             )
             .map_err(err)?;
     let mut tls = StreamOwned::new(ServerConnection::new(Arc::new(config)).map_err(err)?, s);
-    let msg = receive(&mut tls, REQUEST, 7 * 1024 * 1024)?;
+    let msg = match handle {
+        Some(_) => receive(&mut tls, REQUEST, 7 * 1024 * 1024)?,
+        None => receive(&mut tls, NAME_REQUEST, 512)?,
+    };
     let id = hash(
         tls.conn
             .peer_certificates()
@@ -148,9 +175,12 @@ fn serve(dir: &Path, s: TcpStream, handle: &Handle) -> Result<()> {
     if latest.address()? != c.address()? || latest.peer(&id)?.epoch != peer.epoch {
         return Err("配对已变化".into());
     }
-    let reply = match handle(&id, &peer.epoch, msg) {
-        Ok(value) => json!({"value":value}),
-        Err(error) => json!({"error":error}),
+    let reply = match handle {
+        Some(handle) => match handle(&id, &peer.epoch, msg) {
+            Ok(value) => json!({"value":value}),
+            Err(error) => json!({"error":error}),
+        },
+        None => names::remember(dir, &c, peer, &msg)?,
     };
     send(&mut tls, RESPONSE, &reply)?;
     tls.conn.send_close_notify();
@@ -158,9 +188,22 @@ fn serve(dir: &Path, s: TcpStream, handle: &Handle) -> Result<()> {
     Ok(())
 }
 pub fn request(dir: &Path, id: &str, msg: &Value) -> Result<Value> {
+    exchange(dir, id, Request::Note(msg))
+}
+pub(super) fn sync_name(dir: &Path, id: &str, epoch: &str) -> Result<()> {
+    exchange(dir, id, Request::Name(epoch)).map(|_| ())
+}
+enum Request<'a> {
+    Note(&'a Value),
+    Name(&'a str),
+}
+fn exchange(dir: &Path, id: &str, request: Request<'_>) -> Result<Value> {
     let c = read(dir)?;
     let local = c.address()?;
     let p = c.peer(id)?;
+    if matches!(request, Request::Name(epoch) if epoch != p.epoch) {
+        return Err("配对已变化".into());
+    }
     let mut roots = RootCertStore::empty();
     roots.add(p.public.cert.clone().into()).map_err(err)?;
     let config =
@@ -184,7 +227,11 @@ pub fn request(dir: &Path, id: &str, msg: &Value) -> Result<Value> {
     }
     let config = Arc::new(config);
     for addr in endpoints {
-        let Ok(stream) = dial(*local.ip(), SocketAddrV4::new(*addr.ip(), addr.port() + 1)) else {
+        let endpoint = match request {
+            Request::Note(_) => notes_addr(addr),
+            Request::Name(_) => addr,
+        };
+        let Ok(stream) = dial(*local.ip(), endpoint) else {
             continue;
         };
         let conn = ClientConnection::new(config.clone(), "connect.local".try_into().map_err(err)?)
@@ -201,6 +248,18 @@ pub fn request(dir: &Path, id: &str, msg: &Value) -> Result<Value> {
         {
             continue;
         }
+        let msg = match request {
+            Request::Name(epoch) => {
+                let latest = read(dir)?;
+                if latest.address()? != local || latest.peer(id)?.epoch != epoch {
+                    return Err("配对已变化".into());
+                }
+                send(&mut tls, NAME_REQUEST, &json!(latest.me()?.name))?;
+                let name = receive(&mut tls, RESPONSE, 512)?;
+                return names::remember(dir, &c, p, &name);
+            }
+            Request::Note(msg) => msg,
+        };
         if addr != known {
             let _ = mutate(dir, |c| {
                 if let Some(q) = c.peers.iter_mut().find(|q| q.epoch == p.epoch) {
@@ -452,8 +511,15 @@ pub fn start(dir: PathBuf, handle: Option<Handle>) {
             let active = Arc::new(AtomicUsize::new(0));
             let mut devices = Vec::<Value>::new();
             let mut window = now();
-            let mut attempts = 0;
-            while read(&dir).is_ok_and(|current| current.address().ok() == c.address().ok()) {
+            let mut attempts = Arc::new(AtomicUsize::new(0));
+            let mut names = names::SyncNames::default();
+            while let Ok(current) = read(&dir) {
+                if current.address().ok() != c.address().ok() {
+                    break;
+                }
+                if handle.is_none() {
+                    names.poll(&dir, &current);
+                }
                 if let Some((_, events)) = &discovery {
                     for event in events.try_iter().take(32) {
                         if let ServiceEvent::ServiceResolved(info) = event {
@@ -482,27 +548,28 @@ pub fn start(dir: PathBuf, handle: Option<Handle>) {
                 if let Ok((stream, peer)) = listener.accept() {
                     let IpAddr::V4(ip) = peer.ip() else { continue };
                     if now() > window + 60 {
-                        attempts = 0;
+                        attempts = Arc::new(AtomicUsize::new(0));
                         window = now()
                     }
                     if !permitted(*addr.ip(), ip) || active.load(Ordering::Relaxed) >= 8 {
                         continue;
                     }
                     if handle.is_none() {
-                        if attempts >= 12 {
+                        if attempts.load(Ordering::Relaxed) >= 12 {
                             continue;
                         }
-                        attempts += 1;
+                        attempts.fetch_add(1, Ordering::Relaxed);
                     }
                     let Ok(stream) = socket(stream) else { continue };
                     let count = active.clone();
                     count.fetch_add(1, Ordering::Relaxed);
                     let dir = dir.clone();
                     let h = handle.clone();
+                    let attempts = attempts.clone();
                     thread::spawn(move || {
                         let _ = match h {
-                            Some(f) => serve(&dir, stream, &f),
-                            None => incoming(&dir, stream, ip),
+                            Some(f) => serve(&dir, stream, Some(&f)),
+                            None => device_connection(&dir, stream, ip, &attempts),
                         };
                         count.fetch_sub(1, Ordering::Relaxed);
                     });

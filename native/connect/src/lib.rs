@@ -1,6 +1,7 @@
 //! The device registry is shared by Connect and standalone tools in the same profile.
-//! Only public certificates cross the pairing socket. No application traffic is
-//! accepted there. Both users must compare the same fingerprint before trusting it.
+//! Pairing exchanges public identities. Both users must compare fingerprints.
+//! Subsequent name changes require the same mutual authentication as notes.
+mod names;
 mod network;
 pub use network::{request, start};
 use ring::{
@@ -165,6 +166,20 @@ fn mutate<T>(dir: &Path, f: impl FnOnce(&mut Config) -> Result<T>) -> Result<T> 
 }
 pub fn epoch(dir: &Path, id: &str) -> Result<String> {
     Ok(read(dir)?.peer(id)?.epoch.clone())
+}
+/// The public device ID stays stable across name and network changes.
+pub fn local_id(dir: &Path) -> Result<Option<String>> {
+    Ok(read(dir)?.local.map(|p| p.id()))
+}
+/// A lightweight local read for open device pickers. No network or notebook access.
+pub fn peer_names(dir: &Path) -> Result<Value> {
+    Ok(Value::Array(
+        read(dir)?
+            .peers
+            .iter()
+            .map(|p| json!({"id":p.public.id(),"name":p.public.name}))
+            .collect(),
+    ))
 }
 fn interfaces() -> Vec<(Ipv4Addr, Ipv4Addr)> {
     if_addrs::get_if_addrs()

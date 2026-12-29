@@ -600,7 +600,8 @@ impl Notebook {
         let session = args.get(1).unwrap_or(&Value::Null);
         let data = args.get(2).unwrap_or(&Value::Null);
         let _write_guard = if action == "restore" { Some(self.lock_writes()?) } else { None };
-        if self.registry()?.bound(&remote::key(session)?) { return Err("请在源设备上查看历史版本".into()); }
+        let registry = self.registry()?;
+        if registry.bound(&remote::key(session)?) { return Err("请在源设备上查看历史版本".into()); }
         let ident = extract_identity(session)?;
         let own_key = session_key(&ident.provider, &ident.id)?;
         let (_, by_id, by_owner) = self.load_links()?;
@@ -657,7 +658,7 @@ impl Notebook {
                 let (body, meta, revision, items, reviewed) = self.load_note(&sub)?;
                 let effective = if meta.provider.is_empty() { ident } else { meta };
                 let sessions = Self::members(&owner, &effective, &by_id, &by_owner);
-                Ok(json!({
+                let mut result = json!({
                     "body": body,
                     "meta": effective,
                     "revision": revision,
@@ -665,7 +666,9 @@ impl Notebook {
                     "reviewed": reviewed,
                     "noteId": owner,
                     "sessions": sessions,
-                }))
+                });
+                self.mark_local(&mut result, &registry);
+                Ok(result)
             }
             _ => Err("历史版本操作无效".into()),
         }
@@ -866,8 +869,8 @@ impl Notebook {
                 let (entries, by_id, by_owner) = self.load_links()?;
                 let registry = self.registry()?;
                 let other_owner = by_id.get(&other_key).map(|e| &e.owner).unwrap_or(&other_key);
-                if registry.bound(&other_key) || registry.shared(&owner) || registry.shared(other_owner) {
-                    return Err("请先解除远程关联或取消共享，再调整本机关联".into());
+                if registry.bound(&other_key) {
+                    return Err("会话关联已变化，请重新加载".into());
                 }
                 let (cur_body, cur_meta, cur_rev, _, _) = self.load_note(&sub)?;
                 let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
@@ -921,7 +924,15 @@ impl Notebook {
                 if !cur_body.is_empty() && !other_body.is_empty() {
                     return Err("两个会话都有独立笔记，请先把内容整理到一份并清空另一份；旧版摘录请从原会话重新摘录".into());
                 }
-                let keep_other = !other_body.is_empty();
+                // Never move a grant to another owner or implicitly share a
+                // different note when an existing shared body has been cleared.
+                let here_shared = registry.shared(&owner);
+                let there_shared = registry.shared(other_owner);
+                if (here_shared && (there_shared || !other_body.is_empty()))
+                    || (there_shared && !cur_body.is_empty()) {
+                    return Err("请使用空白会话关联已共享的笔记".into());
+                }
+                let keep_other = there_shared || !other_body.is_empty();
                 let keep_owner = if keep_other { target_owner.clone() } else { owner.clone() };
                 let other_orig = if other_meta.provider.is_empty() { other.clone() } else { other_meta };
                 let moved_val = if keep_other {
