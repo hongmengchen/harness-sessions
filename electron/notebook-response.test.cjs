@@ -2,7 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 test('normalizes notebook list responses from old and v2 hosts', async () => {
-  const { notebookRows, notebookError } = await import('../src/notebook-data.mjs')
+  const { notebookRows, notebookError } = await import('../src/notebook-data.mts')
   const row = { provider: 'codex', id: 'one' }
   assert.deepEqual(notebookRows([row]), [row])
   assert.deepEqual(notebookRows({ rows: [row] }), [row])

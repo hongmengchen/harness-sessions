@@ -1,3 +1,4 @@
+mod alerts;
 mod antigravity_db;
 mod notebook;
 mod diagnostics;
@@ -74,6 +75,27 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    // Desk's explicit v1 importer writes the five original preference names.
+    // Resolve them in memory. Existing native values win in mixed files, and
+    // serialization keeps the established native on-disk format.
+    fn decode(bytes: &[u8]) -> serde_json::Result<Self> {
+        let mut data = serde_json::from_slice::<Value>(bytes)?;
+        if let Some(fields) = data.as_object_mut() {
+            for (legacy, native) in [
+                ("finalOnly", "final_only"),
+                ("listView", "list_view"),
+                ("noteAutoSort", "note_auto_sort"),
+                ("showSessionContent", "session_content_default"),
+                ("notePin", "note_pin"),
+            ] {
+                if let Some(value) = fields.remove(legacy) {
+                    fields.entry(native).or_insert(value);
+                }
+            }
+        }
+        serde_json::from_value(data)
+    }
+
     fn is_hidden(&self, session: &Session) -> bool {
         self.hidden_sessions.contains(&format!("{}:{}", session.provider, session.id))
             || (self.auto_hide.sub_sessions && session.parent_id.is_some())
@@ -129,6 +151,7 @@ struct ProjectInfo {
 }
 
 struct Service {
+    alerts: alerts::Alerts,
     dir: PathBuf,
     settings: Settings,
     notebook: Notebook,
@@ -144,7 +167,7 @@ impl Service {
         fs::create_dir_all(&dir).map_err(err)?;
         let file = dir.join("settings.json");
         let settings = match fs::read(&file) {
-            Ok(d) => serde_json::from_slice(&d).unwrap_or_default(),
+            Ok(d) => Settings::decode(&d).unwrap_or_default(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let v = Settings::default();
                 atomic_write(&file, &v)?;
@@ -158,6 +181,7 @@ impl Service {
             settings,
             notebook,
             cache: None,
+            alerts: alerts::Alerts::default(),
         })
     }
     fn save(&self) -> Result<()> {
@@ -929,7 +953,7 @@ impl Service {
         }
         obj
     }
-    fn provider(id: &str, all: &[Session], configured: &[ProjectInfo]) -> Value {
+    fn provider(id: &str, all: &[Session], configured: &[ProjectInfo], archived: bool) -> Value {
         let name = match id {
             "codex" => "Codex",
             "claude" => "Claude Code",
@@ -937,12 +961,16 @@ impl Service {
         };
         let rows = all
             .iter()
-            .filter(|x| x.provider == id && !x.archived)
-            .map(Self::public)
+            .filter(|x| x.provider == id && x.archived == archived)
             .collect::<Vec<_>>();
         let mut projects: Vec<Value> = Vec::new();
-        if id == "antigravity" {
+        // Index configured aliases once. Walking the growing project list for
+        // each session was quadratic for many independent worktrees.
+        let mut seen = HashSet::new();
+        if id == "antigravity" && !archived {
             for p in configured {
+                seen.insert(p.id.as_str());
+                seen.extend(p.roots.iter().map(String::as_str));
                 projects.push(json!({
                     "id": p.id,
                     "name": p.name,
@@ -951,8 +979,8 @@ impl Service {
             }
         }
         for s in &rows {
-            let root = s["workspace"].as_str().unwrap_or("");
-            if !root.is_empty() && !projects.iter().any(|x| x["id"] == root || x["roots"].as_array().is_some_and(|a| a.iter().any(|r| r.as_str() == Some(root)))) {
+            let root = s.workspace.as_str();
+            if !root.is_empty() && seen.insert(root) {
                 projects.push(json!({
                     "id": root,
                     "name": Path::new(root).file_name().and_then(|x| x.to_str()).unwrap_or(root),
@@ -960,7 +988,8 @@ impl Service {
                 }));
             }
         }
-        json!({"id":id,"name":name,"status":"ready","sessions":rows,"projects":projects,"cursor":null})
+        let sessions: Vec<_> = rows.into_iter().map(Self::public).collect();
+        json!({"id":id,"name":name,"status":"ready","sessions":sessions,"projects":projects,"cursor":null})
     }
     fn find(&mut self, provider: &str, id: &str) -> Result<Session> {
         if let Some(s) = self
@@ -1145,12 +1174,13 @@ impl Service {
                 Ok(json!(self.settings.session_content_default))
             }
             "harness-list" => {
+                let archived = args.first().and_then(Value::as_str) == Some("archived");
                 let (all, ag_projects) = self.ensure_cache(true);
                 Ok(json!({
                     "providers": [
-                        Self::provider("codex", all, &[]),
-                        Self::provider("claude", all, &[]),
-                        Self::provider("antigravity", all, ag_projects),
+                        Self::provider("codex", all, &[], archived),
+                        Self::provider("claude", all, &[], archived),
+                        Self::provider("antigravity", all, ag_projects, archived),
                     ]
                 }))
             }
@@ -1253,7 +1283,7 @@ impl Service {
                     .to_lowercase();
                 let start = args.get(1).and_then(Value::as_u64).unwrap_or(0) as usize;
                 let all = self.sessions(false);
-                let rows = all
+                let mut matches = all
                     .iter()
                     .filter(|s| {
                         s.provider == provider
@@ -1262,11 +1292,10 @@ impl Service {
                                 || s.title.to_lowercase().contains(&query)
                                 || s.workspace.to_lowercase().contains(&query))
                     })
-                    .skip(start)
-                    .take(PAGE)
-                    .map(Self::public)
-                    .collect::<Vec<_>>();
-                Ok(json!({"sessions":rows,"cursor":null}))
+                    .skip(start);
+                let rows: Vec<_> = matches.by_ref().take(PAGE).map(Self::public).collect();
+                let next = matches.next().map(|_| start + rows.len());
+                Ok(json!({"sessions":rows,"cursor":next}))
             }
             "harness-read" => {
                 let s = self.find(arg(args, 0)?, arg(args, 1)?)?;
@@ -1324,7 +1353,13 @@ impl Service {
                 let live_str = s.live.clone().unwrap_or_else(|| "unknown".into());
                 Ok(json!({
                     "session": Self::public(&s),
-                    "messages": self.messages(&s, false)?,
+                    // The status poll must not parse or transfer the conversation.
+                    // Keep the original behavior for clients without this flag.
+                    "messages": if args.get(2).and_then(Value::as_bool) == Some(false) {
+                        Vec::new()
+                    } else {
+                        self.messages(&s, false)?
+                    },
                     "live": live_str,
                     "process": s.process,
                     "revision": revision,
@@ -1351,7 +1386,7 @@ impl Service {
                     json!({"revision": revision}),
                 ])
             }
-            "session.signals" => {
+            "session.signals" | "session.alerts" => {
                 let (_, claude_home, gemini_home) = self.homes();
                 let mut signals = Vec::new();
                 for (id, (live, proc_info)) in read_claude_live_sessions(&claude_home) {
@@ -1376,7 +1411,11 @@ impl Service {
                         }
                     }
                 }
-                Ok(json!(signals))
+                if method == "session.alerts" {
+                    Ok(self.alerts.update(&signals))
+                } else {
+                    Ok(json!(signals))
+                }
             }
             "session.context" => Ok(json!({"items":[],"more":false,"incomplete":false})),
             "session.associations" => Ok(json!([])),
@@ -1388,7 +1427,6 @@ impl Service {
             "codex-hooks" | "claude-hooks" | "antigravity-hooks" => {
                 Ok(json!({"present":false,"changed":false,"message":"Hook 由官方 Agent 管理。"}))
             }
-            "session.alerts" => Ok(json!([])),
             "note-copy" | "harness-copy-ref" => {
                 let text = args.first().and_then(Value::as_str).unwrap_or("");
                 if !text.is_empty() {
@@ -1844,7 +1882,7 @@ fn atomic_write<T: Serialize>(f: &Path, v: &T) -> Result<()> {
 fn cli() -> Result<()> {
     let a: Vec<String> = env::args().skip(1).collect();
     if a.iter().any(|x| x == "--version") {
-        println!("2.0.14");
+        println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if a.iter().any(|x| x == "--help") {
@@ -1888,6 +1926,33 @@ mod p1_tests {
     use super::*;
 
     #[test]
+    fn imported_preferences_survive_native_round_trip_and_respect_local_edits() {
+        let mut imported = json!({
+            "finalOnly": false, "listView": "recent",
+            "noteAutoSort": false, "showSessionContent": false,
+            "notePin": {"enabled":true,"pendingOnly":true,"onePerNote":true}
+        });
+        let prefs = Settings::decode(&serde_json::to_vec(&imported).unwrap()).unwrap();
+        assert!(!prefs.final_only && !prefs.note_auto_sort && !prefs.session_content_default);
+        assert_eq!(prefs.list_view, "recent");
+        assert!(prefs.note_pin.enabled && prefs.note_pin.one_per_note && prefs.note_pin.pending_only);
+        let stored = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(stored["note_pin"], imported["notePin"]);
+        assert!(stored.get("listView").is_none());
+        assert_eq!(stored["list_view"], "recent");
+        let again = Settings::decode(&serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(&again).unwrap(), stored);
+
+        imported["final_only"] = json!(true);
+        imported["list_view"] = json!("projects");
+        imported["hidden_sessions"] = json!(["codex:example"]);
+        let local = Settings::decode(&serde_json::to_vec(&imported).unwrap()).unwrap();
+        assert!(local.final_only && local.note_pin.enabled);
+        assert_eq!(local.list_view, "projects");
+        assert_eq!(local.hidden_sessions, ["codex:example"]);
+    }
+
+    #[test]
     fn codex_source_and_confirmed_empty_rows_obey_opt_in() {
         let fixture = env::temp_dir().join(format!("harness-session-metadata-{}.jsonl", std::process::id()));
         fs::write(&fixture, concat!(
@@ -1920,7 +1985,7 @@ mod p1_tests {
         let dir = env::temp_dir().join(format!("harness-diagnostics-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&dir).unwrap();
         let settings = Settings { hidden_sessions: vec!["codex:sample-hidden-session".into()], ..Settings::default() };
-        let mut service = Service { dir:dir.clone(),settings,notebook:Notebook::new(&dir),cache:Some((Instant::now(),vec![],vec![])) };
+        let mut service = Service { alerts: alerts::Alerts::default(), dir:dir.clone(),settings,notebook:Notebook::new(&dir),cache:Some((Instant::now(),vec![],vec![])) };
         service.call("notebook", &[json!("get"),json!({"provider":"codex","id":"fixture"})]).unwrap();
         assert!(!dir.join("debug.log").exists());
         service.call("mode", &[]).unwrap();

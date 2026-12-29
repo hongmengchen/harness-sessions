@@ -2,7 +2,7 @@ const test=require('node:test')
 const assert=require('node:assert/strict')
 
 test('note pinning filters pending tasks and selects the newest visible shared session',async()=>{
-  const {pinnedNoteSessions}=await import('../src/note-pins.mjs')
+  const {pinnedNoteSessions}=await import('../src/note-pins.mts')
   const sessions=[
     {key:'codex:a',updatedAt:30}, {key:'claude:b',updatedAt:60},
     {key:'codex:c',updatedAt:40}, {key:'codex:d',updatedAt:50},

@@ -1,0 +1,2310 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "harness-sessions IPC",
+    "version": "2.0",
+    "description": "Local protocol 2. Paths are logical operation IDs. Transport is Desk IPC."
+  },
+  "paths": {
+    "/harness-sessions/mode": {
+      "post": {
+        "operationId": "callMode",
+        "x-ipc-arguments": [
+          "enabled"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/list-view": {
+      "post": {
+        "operationId": "callListView",
+        "x-ipc-arguments": [
+          "view"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "view": {
+                    "type": "string",
+                    "enum": [
+                      "recent",
+                      "projects"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "recent",
+                    "projects"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/note-auto-sort": {
+      "post": {
+        "operationId": "callNoteAutoSort",
+        "x-ipc-arguments": [
+          "enabled"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session-content-default": {
+      "post": {
+        "operationId": "callSessionContentDefault",
+        "x-ipc-arguments": [
+          "enabled"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/note-pin": {
+      "post": {
+        "operationId": "callNotePin",
+        "x-ipc-arguments": [
+          "patch"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "patch": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "pendingOnly": {
+                        "type": "boolean"
+                      },
+                      "onePerNote": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pin"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/hidden-sessions": {
+      "post": {
+        "operationId": "callHiddenSessions",
+        "x-ipc-arguments": [
+          "action",
+          "key"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-list": {
+      "post": {
+        "operationId": "callHarnessList",
+        "x-ipc-arguments": [
+          "scope"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "archived"
+                    ]
+                  }
+                },
+                "required": [
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Provider"
+                      }
+                    },
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Project"
+                      }
+                    }
+                  },
+                  "required": [
+                    "providers"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-overview": {
+      "post": {
+        "operationId": "callHarnessOverview",
+        "x-ipc-arguments": [],
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-recent": {
+      "post": {
+        "operationId": "callHarnessRecent",
+        "x-ipc-arguments": [],
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-more": {
+      "post": {
+        "operationId": "callHarnessMore",
+        "x-ipc-arguments": [
+          "provider",
+          "cursor",
+          "search"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "cursor": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "search": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "cursor"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-read": {
+      "post": {
+        "operationId": "callHarnessRead",
+        "x-ipc-arguments": [
+          "provider",
+          "id",
+          "cursor",
+          "finalOnly",
+          "direction"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "cursor": {
+                    "type": "integer",
+                    "nullable": true
+                  },
+                  "finalOnly": {
+                    "type": "boolean"
+                  },
+                  "direction": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id",
+                  "cursor",
+                  "finalOnly"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Message"
+                      }
+                    },
+                    "cursor": {
+                      "type": "integer",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "messages",
+                    "cursor"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-inspect": {
+      "post": {
+        "operationId": "callHarnessInspect",
+        "x-ipc-arguments": [
+          "provider",
+          "id",
+          "includeMessages"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "includeMessages": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionState"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/codex-hooks": {
+      "post": {
+        "operationId": "callCodexHooks",
+        "x-native-restriction": "provider-managed",
+        "x-ipc-arguments": [
+          "action",
+          "options"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "present": {
+                      "type": "boolean"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "installed": {
+                      "type": "boolean"
+                    },
+                    "foreign": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "present"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/claude-hooks": {
+      "post": {
+        "operationId": "callClaudeHooks",
+        "x-native-restriction": "provider-managed",
+        "x-ipc-arguments": [
+          "action",
+          "options"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "present": {
+                      "type": "boolean"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "installed": {
+                      "type": "boolean"
+                    },
+                    "foreign": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "present"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/antigravity-hooks": {
+      "post": {
+        "operationId": "callAntigravityHooks",
+        "x-native-restriction": "provider-managed",
+        "x-ipc-arguments": [
+          "action",
+          "options"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "present": {
+                      "type": "boolean"
+                    },
+                    "changed": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "installed": {
+                      "type": "boolean"
+                    },
+                    "foreign": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "present"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-change": {
+      "post": {
+        "operationId": "callHarnessChange",
+        "x-native-restriction": "provider-managed",
+        "x-ipc-arguments": [
+          "provider",
+          "id",
+          "action",
+          "updatedAt"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id",
+                  "action",
+                  "updatedAt"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-copy-ref": {
+      "post": {
+        "operationId": "callHarnessCopyRef",
+        "x-ipc-arguments": [
+          "reference"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reference": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reference"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/harness-open-link": {
+      "post": {
+        "operationId": "callHarnessOpenLink",
+        "x-ipc-arguments": [
+          "href"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "href": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "href"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/note-copy": {
+      "post": {
+        "operationId": "callNoteCopy",
+        "x-ipc-arguments": [
+          "text"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/note-copy-image": {
+      "post": {
+        "operationId": "callNoteCopyImage",
+        "x-ipc-arguments": [
+          "session",
+          "src",
+          "image"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "session": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "src": {
+                    "type": "string"
+                  },
+                  "image": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session",
+                  "src",
+                  "image"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/locate": {
+      "post": {
+        "operationId": "callLocate",
+        "x-ipc-arguments": [
+          "provider",
+          "id"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.associations": {
+      "post": {
+        "operationId": "callSessionAssociations",
+        "x-native-restriction": "placeholder",
+        "x-ipc-arguments": [],
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.check": {
+      "post": {
+        "operationId": "callSessionCheck",
+        "x-native-restriction": "placeholder",
+        "x-ipc-arguments": [
+          "provider",
+          "id",
+          "updatedAt"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id",
+                  "updatedAt"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "changed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "changed"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.signals": {
+      "post": {
+        "operationId": "callSessionSignals",
+        "x-ipc-arguments": [
+          "since"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "live": {
+                        "type": "string"
+                      },
+                      "process": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "id",
+                      "live"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.alerts": {
+      "post": {
+        "operationId": "callSessionAlerts",
+        "x-ipc-arguments": [
+          "since"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "since": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "since"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "live": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "failed"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "provider",
+                          "id",
+                          "live"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "message",
+                      "data"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.context": {
+      "post": {
+        "operationId": "callSessionContext",
+        "x-native-restriction": "placeholder",
+        "x-ipc-arguments": [
+          "action",
+          "data"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "incomplete": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "more",
+                    "incomplete"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/pet-selection": {
+      "post": {
+        "operationId": "callPetSelection",
+        "x-native-restriction": "placeholder",
+        "x-ipc-arguments": [
+          "selection"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "selection": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "id"
+                    ],
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "selection"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/notebook": {
+      "post": {
+        "operationId": "callNotebook",
+        "x-ipc-arguments": [
+          "action",
+          "session",
+          "payload"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "payload": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "action",
+                  "session",
+                  "payload"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.reminder": {
+      "post": {
+        "operationId": "callSessionReminder",
+        "x-ipc-arguments": [
+          "provider",
+          "id"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "revision": {
+                      "type": "string"
+                    },
+                    "noteId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "count"
+                  ],
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/session.announced": {
+      "post": {
+        "operationId": "callSessionAnnounced",
+        "x-ipc-arguments": [
+          "provider",
+          "id",
+          "revision"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "provider",
+                  "id",
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "nullable": true,
+                  "enum": [
+                    null
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/open-project": {
+      "post": {
+        "operationId": "callOpenProject",
+        "x-ipc-arguments": [
+          "path",
+          "target"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/note-history": {
+      "post": {
+        "operationId": "callNoteHistory",
+        "x-ipc-arguments": [
+          "action",
+          "session",
+          "payload"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string"
+                  },
+                  "session": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "payload": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                },
+                "required": [
+                  "action",
+                  "session",
+                  "payload"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/auto-hide": {
+      "post": {
+        "operationId": "callAutoHide",
+        "x-ipc-arguments": [
+          "patch"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "patch": {
+                    "type": "object",
+                    "properties": {
+                      "empty": {
+                        "type": "boolean"
+                      },
+                      "subSessions": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "empty": {
+                      "type": "boolean"
+                    },
+                    "subSessions": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "empty",
+                    "subSessions"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/log-level": {
+      "post": {
+        "operationId": "callLogLevel",
+        "x-ipc-arguments": [
+          "level"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "level": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/harness-sessions/diagnostics": {
+      "post": {
+        "operationId": "callDiagnostics",
+        "x-ipc-arguments": [],
+        "responses": {
+          "200": {
+            "description": "Decoded IPC value",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "string"
+                    },
+                    "system": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "providers": {
+                      "type": "object",
+                      "additionalProperties": true
+                    },
+                    "logs": {},
+                    "settings": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "system",
+                    "providers",
+                    "logs",
+                    "settings"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Session": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "integer"
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "relationKind": {
+            "type": "string"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "empty": {
+            "type": "boolean"
+          },
+          "summaryOnly": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "live": {
+            "type": "string"
+          },
+          "hook": {
+            "type": "object",
+            "properties": {
+              "live": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "live"
+            ]
+          },
+          "canResume": {
+            "type": "boolean"
+          },
+          "attachedToThreadId": {
+            "type": "string"
+          },
+          "recordedBranch": {
+            "type": "string"
+          },
+          "hiddenReason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "workspace",
+          "updatedAt",
+          "archived",
+          "provider"
+        ]
+      },
+      "SessionPage": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            }
+          },
+          "cursor": {
+            "type": "integer",
+            "nullable": true
+          },
+          "indexed": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            }
+          }
+        },
+        "required": [
+          "sessions",
+          "cursor"
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "path": {
+            "type": "string"
+          },
+          "pin": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "id",
+          "roots"
+        ]
+      },
+      "Provider": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Session"
+            }
+          },
+          "cursor": {
+            "type": "integer",
+            "nullable": true
+          },
+          "indexed": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessions",
+          "cursor",
+          "id",
+          "name",
+          "status"
+        ]
+      },
+      "SessionCounts": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "working": {
+            "type": "integer"
+          },
+          "waiting": {
+            "type": "integer"
+          },
+          "unknown": {
+            "type": "integer"
+          },
+          "other": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "working",
+          "waiting",
+          "unknown",
+          "other"
+        ]
+      },
+      "Overview": {
+        "type": "object",
+        "properties": {
+          "checkedAt": {
+            "type": "integer"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "liveSupported": {
+                  "type": "boolean"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "complete": {
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "lastUpdated": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "counts": {
+                  "$ref": "#/components/schemas/SessionCounts"
+                },
+                "active": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Session"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "status",
+                "liveSupported",
+                "active"
+              ]
+            }
+          }
+        },
+        "required": [
+          "checkedAt",
+          "providers"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "SessionState": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/Session"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Message"
+            }
+          },
+          "live": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "nullable": true
+          },
+          "process": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "alive": {
+                "type": "boolean"
+              },
+              "waitingFor": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "alive"
+            ],
+            "nullable": true
+          },
+          "turn": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": "object",
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "root": {
+                "type": "string"
+              },
+              "linked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "branch",
+              "commit",
+              "root",
+              "linked"
+            ]
+          },
+          "recordedBranch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "session",
+          "messages",
+          "live"
+        ]
+      },
+      "Pin": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "pendingOnly": {
+            "type": "boolean"
+          },
+          "onePerNote": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "pendingOnly",
+          "onePerNote"
+        ]
+      },
+      "NoteMember": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "title",
+          "workspace"
+        ]
+      },
+      "NoteTask": {
+        "type": "object",
+        "properties": {
+          "pos": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "done": {
+            "type": "boolean"
+          },
+          "start": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pos",
+          "label",
+          "done"
+        ]
+      },
+      "NoteRow": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteTask"
+            }
+          },
+          "noteId": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteMember"
+            }
+          },
+          "body": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "title",
+          "workspace",
+          "revision",
+          "items",
+          "noteId"
+        ]
+      },
+      "NoteDocument": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/NoteMember"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteTask"
+            }
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "noteId": {
+            "type": "string"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteMember"
+            }
+          }
+        },
+        "required": [
+          "body",
+          "meta",
+          "revision",
+          "items",
+          "reviewed",
+          "noteId",
+          "sessions"
+        ]
+      },
+      "NoteSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "preview": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "size",
+          "preview"
+        ]
+      },
+      "NoteVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "integer"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "body": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "size",
+          "body"
+        ]
+      },
+      "NoteResult": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/NoteDocument"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteRow"
+            }
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "object",
+            "additionalProperties": true
+          }
+        ]
+      },
+      "NoteHistory": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NoteSnapshot"
+            }
+          },
+          {
+            "$ref": "#/components/schemas/NoteVersion"
+          },
+          {
+            "$ref": "#/components/schemas/NoteDocument"
+          }
+        ]
+      }
+    }
+  }
+}

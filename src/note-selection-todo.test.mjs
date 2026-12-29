@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mjs'
+import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mts'
 
 test('converts plain, indented and list lines to todos', () => {
   const doc = '待确认方案\n  缩进行\n- 已有列表项\n1. 有序项\n'

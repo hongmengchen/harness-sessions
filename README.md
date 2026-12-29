@@ -110,17 +110,23 @@ Agent 图标仅标识数据来源。Codex 使用 OpenAI.Codex 官方 Windows 包
 
 ## 开发
 
+### 会话 v2
+
+桌面端使用 Rust、Tauri 2 和 TypeScript。需要 Windows x64、Node.js 24 与 pnpm 11.27.0。在本仓执行 `pnpm install --frozen-lockfile` 和 `pnpm run plugin:v2`。原生服务使用 Rust。会话列表会保留正在阅读的顺序，点击更新提示后显示新会话。插件接口和共享组件从 [Harness Core 的桌面技术栈说明](https://github.com/hongmengchen/harness-core/blob/main/v2/STACK.md) 同步。完整打包和隔离测试按 [v2 构建指南](https://github.com/hongmengchen/harness-core/blob/main/v2/BUILD.md) 执行。
+
+### 旧版 Electron 兼容构建
+
 桌面运行代码由锁定版本的 Harness Core 生成。修改项目分组和会话树时请编辑 `src/session-tree.ts`。
 
-CI 使用 Rust 编译日志定位模块。在本地首次安装 Rust 后执行 `rustup target add wasm32-unknown-unknown`，在 `npm ci` 后运行 `npm run build:index`。修改 `native/line-index` 后重新编译，运行 `node scripts/bench-index.cjs` 比较定位耗时。没有编译产物时自动使用 Node 原生查找。
+CI 使用 Rust 编译日志定位模块。在本地首次安装 Rust 后执行 `rustup target add wasm32-unknown-unknown`，在 `pnpm install --frozen-lockfile` 后运行 `pnpm run build:index`。修改 `native/line-index` 后重新编译，运行 `node scripts/bench-index.cjs` 比较定位耗时。没有编译产物时自动使用 Node 原生查找。
 
-Windows x64，Node.js 24。依次执行 `npm ci`、`npm test`、`npm run build`、`npm run test:ui`、`npm run smoke`，然后用 `npm start` 打开。`npm run dist` 生成安装包，`npm run plugin` 只打包插件。版本写入 package.json 和 plugin.json，同步锁文件。推送对应 v 版本标签触发 Windows 测试与发布。
+Windows x64，Node.js 24。依次执行 `pnpm install --frozen-lockfile`、`pnpm test`、`pnpm run build`、`pnpm run test:ui`、`pnpm run smoke`，然后用 `pnpm start` 打开。`pnpm run dist` 生成安装包，`pnpm run plugin` 只打包插件。版本写入 package.json 和 plugin.json，同步锁文件。推送对应 v 版本标签触发 Windows 测试与发布。
 
 业务代码在 src 和 electron，runtime 是宿主协议 v1 的独立运行层快照。插件协议见 [开发指南](https://github.com/hongmengchen/harness-desk/blob/main/PLUGINS.md)。
 
 ## 构建依赖
 
-使用 Node.js 24 和 npm，保留仓库的 .npmrc。项目显式声明所需的 peer 依赖，跳过未使用的 Squirrel.Windows 打包链。lockfile 固定 NSIS 使用的 ASAR、glob、tar 和 minimatch 修复版本。升级 electron-builder 时复核 overrides 和应用所需的 peer 依赖，运行 `npm audit` 和 Windows 工作流。该工作流会校验 latest.yml 中的版本、安装包名称与 SHA512 以及增量更新文件。
+使用 Node.js 24 和 pnpm 11.27.0，保留仓库的 pnpm-workspace.yaml。项目显式声明所需的 peer 依赖，跳过未使用的 Squirrel.Windows 打包链。lockfile 固定 NSIS 使用的 ASAR、glob、tar 和 minimatch 修复版本。升级 electron-builder 时复核 overrides 和应用所需的 peer 依赖，运行 `pnpm audit` 和 Windows 工作流。该工作流会校验 latest.yml 中的版本、安装包名称与 SHA512 以及增量更新文件。
 
 ## 关联清理
 

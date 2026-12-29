@@ -18,7 +18,7 @@ function fixture(saved){
 }
 
 test('hidden HD view restores the default or a previous explicit sidebar width',async()=>{
-  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mjs')
+  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mts')
   for(const [saved,expected] of [[null,'360'],['292','292'],['215','215'],['420','420']]){
     const win=fixture(saved)
     restoreInitialSidebarWidth(win);win.installHost()
@@ -29,7 +29,7 @@ test('hidden HD view restores the default or a previous explicit sidebar width',
 })
 
 test('hidden HD view restores width when it becomes visible without a resize event',async()=>{
-  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mjs')
+  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mts')
   for(const [saved,expected] of [[null,'360'],['292','292'],['215','215']]){
     const win=fixture(saved)
     restoreInitialSidebarWidth(win);win.installHost()
@@ -41,7 +41,7 @@ test('hidden HD view restores width when it becomes visible without a resize eve
 })
 
 test('a manual or external width change takes priority during initialization',async()=>{
-  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mjs')
+  const {restoreInitialSidebarWidth}=await import('../src/sidebar-width.mts')
   const manual=fixture(null)
   restoreInitialSidebarWidth(manual)
   manual.document.closest=()=>true

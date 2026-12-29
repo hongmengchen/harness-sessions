@@ -6,7 +6,7 @@ const INDENT_RE = /^([ \t]*)(.*)$/
  * Compute the full line range covered by a selection [from, to] in docText.
  * Excludes a trailing empty line when `to` sits exactly at column 0 of the next line.
  */
-export function selectionLineRange(docText, from, to) {
+export function selectionLineRange(docText: string, from: number, to: number) {
   const len = docText.length
   const a = Math.max(0, Math.min(len, from))
   const b = Math.max(a, Math.min(len, to))
@@ -17,12 +17,10 @@ export function selectionLineRange(docText, from, to) {
   const end = nextNl === -1 ? len : nextNl
   const text = docText.slice(start, end)
   const lines = text.split('\n')
-  const nonEmpty = lines.filter(line => line.trim().length > 0)
+  const nonEmpty = lines.filter((line) => line.trim().length > 0)
   if (!nonEmpty.length) return null
-  const allTasks = nonEmpty.every(line => TASK_LINE_RE.test(line))
-  const convertibleCount = allTasks
-    ? nonEmpty.length
-    : nonEmpty.filter(line => !TASK_LINE_RE.test(line)).length
+  const allTasks = nonEmpty.every((line) => TASK_LINE_RE.test(line))
+  const convertibleCount = allTasks ? nonEmpty.length : nonEmpty.filter((line) => !TASK_LINE_RE.test(line)).length
   return {
     from: start,
     to: end,
@@ -38,10 +36,10 @@ export function selectionLineRange(docText, from, to) {
  * Convert selected lines to Markdown task items (`- [ ] ...`), or unwrap them
  * back to plain text when every non-empty selected line is already a task item.
  */
-export function convertSelectionToTodos(docText, from, to) {
+export function convertSelectionToTodos(docText: string, from: number, to: number) {
   const range = selectionLineRange(docText, from, to)
   if (!range) return null
-  const nextLines = range.lines.map(line => {
+  const nextLines = range.lines.map((line) => {
     if (!line.trim()) return line
     if (range.allTasks) {
       const m = TASK_LINE_RE.exec(line)
@@ -51,6 +49,7 @@ export function convertSelectionToTodos(docText, from, to) {
     const listMatch = LIST_LINE_RE.exec(line)
     if (listMatch) return `${listMatch[1]}- [ ] ${listMatch[2]}`
     const indentMatch = INDENT_RE.exec(line)
+    if (!indentMatch) return line
     return `${indentMatch[1]}- [ ] ${indentMatch[2]}`
   })
   const insert = nextLines.join('\n')
@@ -81,6 +80,15 @@ export function computeToolbarPosition({
   viewportHeight,
   gap = 8,
   padding = 16,
+}: {
+  startRect: Pick<DOMRect, 'top' | 'left'>
+  endRect: Pick<DOMRect, 'bottom' | 'right'>
+  toolbarWidth: number
+  toolbarHeight: number
+  viewportWidth: number
+  viewportHeight: number
+  gap?: number
+  padding?: number
 }) {
   const anchorCenterX = (startRect.left + endRect.right) / 2
   const rawLeft = anchorCenterX - toolbarWidth / 2
@@ -92,7 +100,7 @@ export function computeToolbarPosition({
   const fitsAbove = aboveTop >= padding
   const fitsBelow = belowTop + toolbarHeight <= viewportHeight - padding
 
-  let placement = 'above'
+  let placement: 'above' | 'below' = 'above'
   let top = aboveTop
   if (!fitsAbove && fitsBelow) {
     placement = 'below'
