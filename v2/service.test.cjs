@@ -34,7 +34,7 @@ test('legacy compatibility registers its exact subset of v2 and isolates prefere
   assert.equal(manifest.protocol,2)
   // The Electron fixture exercises v1 handlers. Rust-only operations are
   // exercised directly against the packaged worker by Core's verify suite.
-  const native = ['hidden-sessions','note-history','auto-hide','log-level','diagnostics']
+  const native = ['hidden-sessions','note-history','note-connect','auto-hide','log-level','diagnostics']
   const desktop = require('../plugin.json').methods
   assert.deepEqual([...methods.keys()].sort(),[...desktop].sort())
   assert.deepEqual([...desktop, 'session.alerts', ...native].sort(),[...manifest.methods].sort())
