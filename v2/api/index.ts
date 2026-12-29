@@ -29,6 +29,7 @@ export const operations = {
   "session.context": (action: Parameters<typeof client.callSessionContext>[0]["action"], data?: Parameters<typeof client.callSessionContext>[0]["data"]) => client.callSessionContext({ action, data }),
   "pet-selection": (selection: Parameters<typeof client.callPetSelection>[0]["selection"]) => client.callPetSelection({ selection }),
   "notebook": (action: Parameters<typeof client.callNotebook>[0]["action"], session: Parameters<typeof client.callNotebook>[0]["session"], payload: Parameters<typeof client.callNotebook>[0]["payload"]) => client.callNotebook({ action, session, payload }),
+  "note-connect": (action: Parameters<typeof client.callNoteConnect>[0]["action"], session: Parameters<typeof client.callNoteConnect>[0]["session"], payload: Parameters<typeof client.callNoteConnect>[0]["payload"]) => client.callNoteConnect({ action, session, payload }),
   "session.reminder": (provider: Parameters<typeof client.callSessionReminder>[0]["provider"], id: Parameters<typeof client.callSessionReminder>[0]["id"]) => client.callSessionReminder({ provider, id }),
   "session.announced": (provider: Parameters<typeof client.callSessionAnnounced>[0]["provider"], id: Parameters<typeof client.callSessionAnnounced>[0]["id"], revision: Parameters<typeof client.callSessionAnnounced>[0]["revision"]) => client.callSessionAnnounced({ provider, id, revision }),
   "open-project": (path: Parameters<typeof client.callOpenProject>[0]["path"], target: Parameters<typeof client.callOpenProject>[0]["target"]) => client.callOpenProject({ path, target }),

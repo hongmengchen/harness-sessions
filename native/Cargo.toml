@@ -1,10 +1,11 @@
 [package]
 name = "harness-sessions-native"
-version = "2.2.0"
+version = "2.3.0"
 edition = "2021"
 license = "MIT"
 
 [dependencies]
+harness-connect-transport = { path = "connect" }
 harness-native-plugin = { git = "https://github.com/hongmengchen/harness-core.git", rev = "ee96b8f817f1140a1b2dae8b3a60c7dd72f941b0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -54,7 +54,8 @@ fn read_summaries_platform(db_path: &Path) -> HashMap<String, SummaryRow> {
     const SQLITE_OPEN_READONLY: c_int = 0x0000_0001;
     const SQLITE_OPEN_NOMUTEX: c_int = 0x0000_8000;
 
-    #[link(name = "winsqlite3")]
+    #[cfg_attr(target_env = "gnu", link(name = "winsqlite3", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "gnu"), link(name = "winsqlite3"))]
     extern "C" {
         fn sqlite3_open_v2(
             filename: *const c_char,
@@ -197,7 +198,8 @@ fn read_codex_threads_platform(db_path: &Path) -> HashMap<String, CodexThreadRow
     const SQLITE_OPEN_READONLY: c_int = 0x0000_0001;
     const SQLITE_OPEN_NOMUTEX: c_int = 0x0000_8000;
 
-    #[link(name = "winsqlite3")]
+    #[cfg_attr(target_env = "gnu", link(name = "winsqlite3", kind = "raw-dylib"))]
+    #[cfg_attr(not(target_env = "gnu"), link(name = "winsqlite3"))]
     extern "C" {
         fn sqlite3_open_v2(
             filename: *const c_char,

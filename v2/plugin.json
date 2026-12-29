@@ -1,7 +1,7 @@
 {
   "id": "harness-sessions",
   "name": "Harness Sessions",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "protocol": 2,
   "engines": {
     "harnessDesk": "^2.0.0"
@@ -52,6 +52,7 @@
     "session.context",
     "pet-selection",
     "notebook",
+    "note-connect",
     "session.reminder",
     "antigravity-hooks",
     "session.announced",
@@ -66,7 +67,8 @@
     "dialogs",
     "git",
     "copy",
-    "external"
+    "external",
+    "lan"
   ],
   "contributes": {
     "label": "会话",
@@ -83,6 +85,7 @@
       "claude-hooks",
       "session.check",
       "notebook",
+      "note-connect",
       "antigravity-hooks",
       "session.announced",
       "session.reminder",

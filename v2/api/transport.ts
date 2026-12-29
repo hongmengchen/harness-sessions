@@ -28,6 +28,7 @@ const order: Record<string, readonly string[]> = {
   "/harness-sessions/session.context": ["action","data"],
   "/harness-sessions/pet-selection": ["selection"],
   "/harness-sessions/notebook": ["action","session","payload"],
+  "/harness-sessions/note-connect": ["action","session","payload"],
   "/harness-sessions/session.reminder": ["provider","id"],
   "/harness-sessions/session.announced": ["provider","id","revision"],
   "/harness-sessions/open-project": ["path","target"],

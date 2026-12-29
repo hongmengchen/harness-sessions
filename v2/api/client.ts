@@ -165,12 +165,22 @@ export interface NoteRow {
   error?: string;
 }
 
+export type NoteDocumentRemote = {
+  device: string;
+  title: string;
+  writable: boolean;
+  peer: string;
+  share: string;
+};
+
 export interface NoteDocument {
   body: string;
   meta: NoteMember;
   revision: string;
   items: NoteTask[];
   reviewed: boolean;
+  shared?: boolean;
+  remote?: NoteDocumentRemote;
   noteId: string;
   sessions: NoteMember[];
 }
@@ -447,6 +457,18 @@ export type CallNotebookBody = {
   session: CallNotebookBodySession;
   payload: CallNotebookBodyPayload;
 };
+
+export type CallNoteConnectBodySession = { [key: string]: unknown };
+
+export type CallNoteConnectBodyPayload = { [key: string]: unknown };
+
+export type CallNoteConnectBody = {
+  action: string;
+  session: CallNoteConnectBodySession;
+  payload: CallNoteConnectBodyPayload;
+};
+
+export type CallNoteConnect200 = { [key: string]: unknown };
 
 export type CallSessionReminderBody = {
   provider: string;
@@ -933,6 +955,20 @@ export const callNotebook = async (callNotebookBody: CallNotebookBody, options?:
   {
     ...options,
     ...jsonRequestOptions('POST', callNotebookBody, options?.headers)
+  }
+);}
+
+export const getCallNoteConnectUrl = () => {
+
+  return `/harness-sessions/note-connect`
+}
+
+export const callNoteConnect = async (callNoteConnectBody: CallNoteConnectBody, options?: Parameters<typeof invokeIPC>[1]): Promise<CallNoteConnect200> => {
+
+  return invokeIPC<CallNoteConnect200>(getCallNoteConnectUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', callNoteConnectBody, options?.headers)
   }
 );}
 

@@ -240,3 +240,24 @@
   .note-selection-toolbar.is-ready,.note-selection-toolbar.is-ready[data-placement=below]{animation:note-sel-fade 120ms ease both}
   .note-selection-toolbar.is-ready .note-sel-action,.note-selection-toolbar.is-ready .note-sel-action:last-child{animation:none}
 }
+
+/* The remote origin stays visible outside the scrolling editor. */
+.device-tabs,.device-heading,.device-line,.remote-origin{display:flex;align-items:center;gap:8px}
+.device-tabs{margin:12px 16px 0;background:var(--raised);padding:3px;border-radius:9px;gap:3px}
+.device-tabs button{flex:1;justify-content:center;background:none;border:0;min-height:30px;color:var(--muted)}
+.device-tabs button[aria-pressed=true]{color:var(--ink);background:var(--base);box-shadow:0 1px 3px #0001}
+.device-heading{font-weight:600;font-size:13px}
+.device-heading button,.remote-origin b{margin-left:auto}
+.device-notes h3{font-size:13px;margin:20px 0 7px;overflow-wrap:anywhere}
+.device-notes p{margin:10px 0}
+.device-notes :is(select,input:not([type=checkbox])){display:block;width:100%;min-width:0;margin:8px 0 12px;padding:9px;background:var(--base);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:inherit}
+.device-notes .device-write{display:flex;align-items:center;gap:6px;font-weight:400;margin:12px 0}
+.device-notes button{padding:7px 10px;flex:none}
+.device-notes .device-write input{flex:none;width:15px;height:15px;margin:0;padding:0;accent-color:var(--accent)}
+.notebook .device-notes .device-primary{background:var(--accent);color:var(--base);justify-content:center;width:100%;overflow-wrap:anywhere}
+.device-line{border-top:1px solid var(--line);margin-top:12px;padding:12px 0 0}
+.device-line div{flex:1;min-width:0;overflow-wrap:anywhere}
+.device-line small{display:block;color:var(--muted);font-size:12px}
+.remote-origin{padding:7px 13px;font-size:12px;background:var(--tint);color:var(--accent)}
+.remote-origin span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.remote-origin b{flex:none}

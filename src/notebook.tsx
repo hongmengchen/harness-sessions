@@ -109,6 +109,7 @@ import { browserSourceOffset, noteTextPositions } from './note-caret.ts'
 import { useNoteImageMenu, getSavedImageWidth, saveImageWidth } from './note-image-menu.tsx'
 import { ipcMessage as reason } from './api.ts'
 import { notebookError, normalizeNotes } from './notebook-data.mts'
+import { DeviceNotes } from './note-connect'
 import './notebook.css'
 
 const NoteEditor = React.lazy(() => import('./note-editor.tsx').then((m) => ({ default: m.NoteEditor })))
@@ -1016,10 +1017,17 @@ export function Notebook({
   const key = session.key
   const [note, setNote] = useState<NoteDocument | null>(null)
   const [body, display] = useState('')
-  const [edit, editing] = useState(() => localStorage.getItem('note.readMode') !== 'true')
+  const [otherDevices, showDevices] = useState(false)
+  const [editingEnabled, editing] = useState(() => localStorage.getItem('note.readMode') !== 'true')
   const [source, showSource] = useState(false)
   const [error, report] = useState('')
   const [saving, status] = useState(false)
+  const remote = note?.remote
+  const readOnly = !!remote && (!remote.writable || !!error)
+  const edit = editingEnabled && !readOnly
+  const watch = !!remote || !!note?.shared
+  const watchRef = useRef(false)
+  watchRef.current = watch && tab === 'note'
   const [lastSort, rememberSort] = useState(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const historyButton = useRef<HTMLButtonElement>(null)
@@ -1029,7 +1037,7 @@ export function Notebook({
   const state = useRef<EditorState>({ alive: true, initialized: false, text: '', dirty: false })
   const input = useRef<NoteView>(null),
     file = useRef<HTMLInputElement>(null),
-    panel = useRef<HTMLDivElement>(null)
+    panel = useRef<HTMLElement>(null)
   const dragDepth = useRef(0),
     tabButtons = useRef<Record<string, HTMLButtonElement | null>>({})
   const handledKeyboard = useRef<KeyboardRequest | null>(null)
@@ -1143,7 +1151,7 @@ export function Notebook({
   }
   function change(text: string) {
     const s = state.current
-    if (!s.initialized || text === s.text) return
+    if (!s.initialized || readOnly || text === s.text) return
     s.text = text
     s.dirty = true
     if (s.blocked) drafts.set(key, { body: text, rev: s.rev, noteId: s.noteId })
@@ -1217,12 +1225,19 @@ export function Notebook({
     const s = state.current
     s.alive = true
     let serial = 0
+    let reading = false
     function read() {
-      if (s.dirty || s.writing) return
+      if (s.dirty || s.writing || reading || s.composing || input.current?.composing) return
+      reading = true
       const version = ++serial
       queue(key, () => call('get', session))
         .then((n) => {
-          if (!n || !s.alive || s.dirty || serial !== version) return
+          if (!n || !s.alive || s.dirty || serial !== version || s.writing) return
+          report('')
+          if (s.initialized && s.noteId === n.noteId && s.rev === n.revision && !drafts.has(key)) {
+            setNote(n)
+            return
+          }
           update(n)
           const draft = drafts.get(key)
           if (draft) {
@@ -1236,16 +1251,21 @@ export function Notebook({
           }
         })
         .catch((e) => {
-          if (s.alive) report(reason(e))
+          if (s.alive && !s.dirty && serial === version) report(reason(e))
         })
+        .finally(() => { reading = false })
     }
     read()
+    const timer = window.setInterval(() => {
+      if (watchRef.current && !document.hidden && panel.current && !panel.current.hidden) read()
+    }, 5000)
     const off = window.desk.on('notes-changed', (x) => {
       if ((x.sessions || [x]).some((s) => s.provider === session.provider && s.id === session.id)) read()
     })
     window.addEventListener('focus', read)
     window.addEventListener('pagehide', flush)
     return () => {
+      window.clearInterval(timer)
       serial++
       s.alive = false
       off?.()
@@ -1303,6 +1323,7 @@ export function Notebook({
   }
   async function attach(image?: File) {
     if (!image || !note) return
+    if (remote) { report('请在源设备上添加图片'); return }
     const el = input.current,
       before = state.current.text
     const range = el ? [el.state.selection.main.from, el.state.selection.main.to] : null
@@ -1381,6 +1402,7 @@ export function Notebook({
     panel.current.focus({ preventScroll: true })
   }
   function switchView(next: boolean, focusEditor = false) {
+    if (readOnly) return
     flush()
     // Restore focus as part of the mode change. A later animation frame
     // could steal focus back after the user has moved to search.
@@ -1422,6 +1444,8 @@ export function Notebook({
         if (isSessionDrag(e)) {
           e.preventDefault()
           dragDepth.current++
+          if (remote) return
+          showDevices(false)
           setDragging(true)
           if (tab !== 'links') selectTab('links')
         }
@@ -1443,6 +1467,7 @@ export function Notebook({
         e.preventDefault()
         dragDepth.current = 0
         setDragging(false)
+        if (remote) return
         const fallback = activeSessionDrag
         activeSessionDrag = null
         try {
@@ -1601,6 +1626,7 @@ export function Notebook({
                 setTimeout(() => URL.revokeObjectURL(a.href), 5000)
               }
               drafts.delete(key)
+              state.current.initialized = false
               state.current.blocked = false
               state.current.dirty = false
               report('')
@@ -1612,6 +1638,7 @@ export function Notebook({
         </div>
       )}
       <section
+        ref={panel}
         id="note-panel-note"
         role="tabpanel"
         aria-labelledby="note-tab-note"
@@ -1620,6 +1647,10 @@ export function Notebook({
       >
         {note && (
           <>
+            {note.shared && <div className="remote-origin"><span>已共享 · 在「关联」中管理设备权限</span></div>}
+            {remote && <div className="remote-origin" title={remote.title}>
+              <span>{remote.device} · {remote.title}</span><b>{error ? '待确认' : remote.writable ? '可编辑' : '只读'}</b>
+            </div>}
             <div className="note-tools">
               <span className="note-task-summary" role="status">
                 {total ? '已完成 ' + done + ' / ' + total : !cancelled && (edit ? '实时编辑' : '阅读模式')}
@@ -1635,7 +1666,7 @@ export function Notebook({
                   e.target.value = ''
                 }}
               />
-              {edit && (
+              {edit && !remote && (
                 <Button variant="ghost" size="icon" title="添加图片" onClick={() => file.current?.click()}>
                   <ImagePlus size={16} />
                 </Button>
@@ -1667,7 +1698,7 @@ export function Notebook({
                   {source ? '实时' : '源码'}
                 </Button>
               )}
-              <Button
+              {!remote && <Button
                 variant="ghost"
                 size="icon"
                 ref={historyButton}
@@ -1685,8 +1716,8 @@ export function Notebook({
                 }}
               >
                 <History size={16} />
-              </Button>
-              <Button
+              </Button>}
+              {!readOnly && <Button
                 variant="ghost"
                 size="sm"
                 title="阅读模式（只读，不可修改笔记或勾选待办）"
@@ -1695,9 +1726,9 @@ export function Notebook({
               >
                 {edit ? <FileText size={14} /> : <PencilLine size={14} />}
                 {edit ? '阅读模式' : '退出阅读'}
-              </Button>
+              </Button>}
             </div>
-            {historyOpen && (
+            {historyOpen && !remote && (
               <NoteHistory
                 key={note.noteId}
                 session={session}
@@ -1745,6 +1776,8 @@ export function Notebook({
                 '请检查笔记'
               ) : !edit ? (
                 '阅读模式（只读）'
+              ) : remote ? (
+                '已保存到 ' + remote.device
               ) : body ? (
                 '已保存到本机'
               ) : (
@@ -1752,7 +1785,9 @@ export function Notebook({
               )}
               {edit ? (
                 <span>Ctrl + S 保存 · Ctrl + Enter 阅读 · F6 切换区域</span>
-              ) : !items.length && body.trim() ? (
+              ) : readOnly ? (
+                <span>由源设备控制权限</span>
+              ) : !remote && !items.length && body.trim() ? (
                 <button disabled={note.reviewed || saving} onClick={review}>
                   <Check size={13} />
                   {note.reviewed ? '已阅' : '标记已阅'}
@@ -1764,7 +1799,34 @@ export function Notebook({
           </>
         )}
       </section>
-      {note ? (
+      {tab === 'links' && <div className="device-tabs">
+        <button type="button" disabled={!!remote} aria-pressed={!otherDevices && !remote} onClick={()=>showDevices(false)}>本机</button>
+        <button type="button" aria-pressed={otherDevices || !!remote} onClick={()=>showDevices(true)}>其他设备</button>
+      </div>}
+      {tab === 'links' && (otherDevices || remote) ? (
+        <DeviceNotes key={key} session={session} note={note}
+          prepare={async () => {
+            flush()
+            await queue(key, () => {})
+            if (state.current.dirty || state.current.writing || state.current.blocked || drafts.has(key))
+              throw Error('请先处理未保存的草稿')
+            return { revision: state.current.rev, noteId: state.current.noteId }
+          }}
+          onShared={(shared) => setNote(prev => prev ? { ...prev, shared } : null)}
+          onChanged={(bound) => {
+            state.current.initialized = false
+            setNote(null)
+            display('')
+            report('')
+            setDropped(null)
+            showDevices(bound)
+            setHistoryOpen(false)
+            retry(n=>n+1)
+            setTab('note')
+            emitNotesRefresh()
+          }}
+        />
+      ) : note ? (
         <NoteLinks
           {...{ session, note, candidates, searchSessions, openSession, dropped, dragging }}
           active={tab === 'links'}

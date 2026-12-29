@@ -1,3 +1,4 @@
+mod remote;
 use crate::sha256::{base64_decode, base64_encode, sha256_hex};
 use harness_native_plugin::Result;
 use serde::{Deserialize, Serialize};
@@ -599,6 +600,7 @@ impl Notebook {
         let session = args.get(1).unwrap_or(&Value::Null);
         let data = args.get(2).unwrap_or(&Value::Null);
         let _write_guard = if action == "restore" { Some(self.lock_writes()?) } else { None };
+        if self.registry()?.bound(&remote::key(session)?) { return Err("请在源设备上查看历史版本".into()); }
         let ident = extract_identity(session)?;
         let own_key = session_key(&ident.provider, &ident.id)?;
         let (_, by_id, by_owner) = self.load_links()?;
@@ -670,11 +672,15 @@ impl Notebook {
     }
 
     pub fn handle(&self, args: &[Value]) -> Result<Value> {
+        self.route(args)
+    }
+
+    // Caller owns the notebook lock for all mutations.
+    fn local(&self, args: &[Value]) -> Result<Value> {
         let action = args.first().and_then(Value::as_str).unwrap_or("");
         let session = args.get(1).unwrap_or(&Value::Null);
         let data = args.get(2).unwrap_or(&Value::Null);
 
-        let _write_guard = if matches!(action, "announced" | "save" | "toggle" | "review" | "image" | "link" | "unlink") { Some(self.lock_writes()?) } else { None };
         if action == "list" {
             let query = data.get("query").and_then(Value::as_str).unwrap_or("");
             return self.list(query);
@@ -858,6 +864,11 @@ impl Notebook {
                 let other = extract_identity(data.get("other").unwrap_or(&Value::Null))?;
                 let other_key = session_key(&other.provider, &other.id)?;
                 let (entries, by_id, by_owner) = self.load_links()?;
+                let registry = self.registry()?;
+                let other_owner = by_id.get(&other_key).map(|e| &e.owner).unwrap_or(&other_key);
+                if registry.bound(&other_key) || registry.shared(&owner) || registry.shared(other_owner) {
+                    return Err("请先解除远程关联或取消共享，再调整本机关联".into());
+                }
                 let (cur_body, cur_meta, cur_rev, _, _) = self.load_note(&sub)?;
                 let req_rev = data.get("revision").and_then(Value::as_str).unwrap_or("");
                 if cur_rev != req_rev {

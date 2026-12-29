@@ -1366,6 +1366,7 @@ impl Service {
                 }))
             }
             "notebook" => self.notebook.handle(args),
+            "note-connect" => self.notebook.connect(args),
             "note-history" => self.notebook.history(args),
             "session.reminder" => {
                 let provider = arg(args, 0)?;
@@ -1471,6 +1472,7 @@ impl Handler for Service {
         let res = self.handle(m, a);
         let duration = start.elapsed();
         let frequently = matches!(m, "harness-list" | "harness-inspect" | "session.signals" | "session.reminder")
+            || (m == "note-connect" && matches!(a.first().and_then(Value::as_str), Some("status" | "list")))
             || (m == "notebook" && matches!(a.first().and_then(Value::as_str), Some("get" | "summary" | "list" | "asset" | "reminder")));
         match &res {
             Err(e) => self.log(Level::Error, &format!("{m} ({} ms): {e}", duration.as_millis())),
@@ -1913,7 +1915,10 @@ fn main() {
     let res = if env::args().len() > 1 {
         cli()
     } else {
-        Service::new().and_then(|s| run(ID, s))
+        Service::new().and_then(|s| {
+            s.notebook.start_connect()?;
+            run(ID, s)
+        })
     };
     if let Err(e) = res {
         eprintln!("{e}");
