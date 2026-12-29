@@ -1,6 +1,7 @@
 import type { Pin } from '../v2/api/client.ts'
+import { isPending, type TaskStatus } from '../electron/note-markdown.mjs'
 type Identity = { provider: string; id: string }
-type Note = Identity & { items: { done: boolean }[]; sessions?: Identity[] }
+type Note = Identity & { items: TaskStatus[]; sessions?: Identity[] }
 type Entry = { key: string; updatedAt: number }
 const newest = (a: Entry, b: Entry) =>
   (Number.isFinite(b.updatedAt) ? b.updatedAt : 0) - (Number.isFinite(a.updatedAt) ? a.updatedAt : 0) ||
@@ -11,7 +12,7 @@ export function pinnedNoteSessions<T extends Entry>(sessions: T[], notes: Note[]
   const available = new Map(sessions.map((session) => [session.key, session]))
   const pinned = new Map<string, T>()
   for (const note of notes) {
-    if (settings.pendingOnly && !note.items.some((item) => !item.done)) continue
+    if (settings.pendingOnly && !note.items.some(isPending)) continue
     const matches = (note.sessions || [note])
       .map((session) => available.get(session.provider + ':' + session.id))
       .filter((entry): entry is T => entry !== undefined)

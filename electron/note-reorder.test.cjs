@@ -1,6 +1,56 @@
 const test=require('node:test')
 const assert=require('node:assert/strict')
 
+test('cancelled Markdown tasks keep their content, offsets and independent state',async()=>{
+  const {normalize,checklist,taskContent,taskProgress,isPending,toggleTask}=await import('./note-markdown.mjs')
+  const body=normalize('📝 计划\r\n\r\n[-] **旧方案**\r\n- [X] 已交付\r\n- [ ] 待验证\r\n\r\n> - [-] 摘录\r\n\r\n~~~\r\n[-] 示例\r\n- [-] 示例\r\n~~~\r\n\r\n- [-](https://example.com)\r\n')
+  assert.ok(body.startsWith('📝 计划\r\n\r\n- [-] **旧方案**'))
+  assert.match(body,/~~~\r\n\[-\] 示例/)
+  const items=checklist(body)
+  assert.deepEqual(items.map(x=>[x.label,x.done,!!x.cancelled]),[['旧方案',false,true],['已交付',true,false],['待验证',false,false]])
+  assert.deepEqual(items.filter(isPending).map(x=>x.label),['待验证'])
+  assert.deepEqual(taskProgress(items),{done:1,total:2,cancelled:1})
+  assert.deepEqual(taskProgress([items[0]]),{done:0,total:0,cancelled:1})
+  assert.equal(items[0].pos,body.indexOf('[-]')+1)
+  assert.equal(taskContent(body,items[0].pos-1),'**旧方案**')
+  assert.equal(toggleTask(body,items[0].pos,false).body,body.replace('[-]','[ ]'))
+  assert.equal(toggleTask(body,items[0].pos,false,'done').body,body.replace('[-]','[x]'))
+  assert.equal(toggleTask(body,items[1].pos,false,'cancelled').body,body.replace('[X]','[-]'))
+  assert.equal(toggleTask(body,items[2].pos,false,'invalid'),null)
+  assert.equal(toggleTask(body,body.indexOf('[-] 摘录')+1,true,'done'),null)
+})
+
+test('closed rows sort stably, keep children and never conceal an open descendant',async()=>{
+  const {toggleTask,taskBlocks,taskContent,moveTask,setBlockCollapse,collapsedRows}=await import('./note-markdown.mjs')
+  const body='- [ ] 旧方案\n  补充说明\n  - [ ] 子任务\n- [x] 已完成\n- [ ] 继续做\n\n- [-] 其他块'
+  const result=toggleTask(body,body.indexOf('[ ]')+1,true,'cancelled')
+  assert.equal(result.body,'- [ ] 继续做\n- [-] 旧方案\n  补充说明\n  - [ ] 子任务\n- [x] 已完成\n\n- [-] 其他块')
+  assert.equal(taskContent(result.body,result.marker),'旧方案\n  补充说明\n  - [ ] 子任务')
+  const folded=setBlockCollapse(result.body,result.marker,true).body
+  const first=taskBlocks(folded)[0]
+  assert.deepEqual(collapsedRows(first).map(row=>row.label),['已完成'])
+  const closed=folded.replace('[ ] 子任务','[-] 子任务')
+  assert.deepEqual(collapsedRows(taskBlocks(closed)[0]).map(row=>row.label),['旧方案\n补充说明','已完成'])
+  const all=closed.replace('[ ] 继续做','[x] 继续做')
+  assert.equal(collapsedRows(taskBlocks(all)[0]).length,2,'one row retains the control to expand the block')
+  assert.deepEqual(collapsedRows(taskBlocks(body)[0]),[])
+  const restored=toggleTask(closed,closed.indexOf('[-] 旧方案')+1,true,'pending')
+  assert.match(restored.body,/\[ \] 旧方案\n  补充说明\n  - \[-\] 子任务/)
+  const order='9. [-] 旧版\n10. [ ] 新版\n'
+  assert.equal(moveTask(order,order.indexOf('[-]'),order.indexOf('[ ]'),'after').body,'9. [ ] 新版\n10. [-] 旧版\n')
+})
+
+test('empty tasks keep working before a label is typed, without reclassifying links',async()=>{
+  const {checklist,taskProgress,toggleTask}=await import('./note-markdown.mjs')
+  const body='- [ ] \n- [X]\n- [-]\n- [x](https://example.org)\n- [-](https://example.org)\n- [ ] [x] 字面标题'
+  const rows=checklist(body)
+  assert.deepEqual(rows.map(item=>item.label),['','','','[x] 字面标题'])
+  assert.deepEqual(taskProgress(rows),{done:1,total:3,cancelled:1})
+  const cancelled=toggleTask(body,rows[0].pos,false,'cancelled')
+  assert.equal(cancelled.body,body.replace('[ ]','[-]'))
+  assert.equal(toggleTask(cancelled.body,rows[0].pos,false).body,body)
+})
+
 async function move(body,source,target,side){
   const {moveTask}=await import('./note-markdown.mjs')
   return moveTask(body,body.indexOf(source),body.indexOf(target),side)

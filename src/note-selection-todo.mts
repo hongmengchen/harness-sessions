@@ -1,4 +1,4 @@
-const TASK_LINE_RE = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+\[[ xX]\][ \t]?(.*)$/
+const TASK_LINE_RE = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+\[[ xX-]\](?=[ \t]|$)[ \t]?(.*)$/
 const LIST_LINE_RE = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+(.*)$/
 const INDENT_RE = /^([ \t]*)(.*)$/
 

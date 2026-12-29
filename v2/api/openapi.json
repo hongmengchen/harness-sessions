@@ -2116,6 +2116,9 @@
           "done": {
             "type": "boolean"
           },
+          "cancelled": {
+            "type": "boolean"
+          },
           "start": {
             "type": "integer"
           }

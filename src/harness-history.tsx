@@ -1,4 +1,5 @@
 import { Button, Switch, Input } from './hd/controls'
+import { isPending } from '../electron/note-markdown.mjs'
 import type {
   OverviewProvidersItem,
   NoteMember,
@@ -1963,7 +1964,7 @@ export function HarnessHistory() {
                   </label>
                   <label>
                     <span>
-                      待办自动排序<small>勾选后，同一列表的未完成任务排在前面；保留任务层级和各自顺序。</small>
+                      待办自动排序<small>状态变更后，未完成的任务排在已完成和已取消的任务前面。保留任务层级和组内顺序。</small>
                     </span>
                     <Switch
                       aria-label="待办自动排序"
@@ -2147,7 +2148,7 @@ export function HarnessHistory() {
                 }}
               >
                 <ListChecks size={16} />
-                {matchingNotes.reduce((n, x) => n + x.items.filter((t) => !t.done).length, 0)}
+                {matchingNotes.reduce((n, x) => n + x.items.filter(isPending).length, 0)}
               </button>
             </div>
           </div>

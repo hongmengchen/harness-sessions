@@ -6,6 +6,7 @@ type Bounds = Rect & { row: MarkerRow; el: HTMLElement }
 type Sorting = {
   read: () => string
   apply: (edit: Edit, body: string) => void
+  openStatus?: (handle: HTMLElement, marker: number) => void
   rect?: (row: MarkerRow, handle: HTMLElement, element: HTMLElement) => Rect | null | undefined
 }
 type Drag = {
@@ -41,7 +42,7 @@ export function sortableMarkers(body: string) {
 
 // A handle lives inside a Markdown widget (or a rendered list item), so keep
 // dragging independent of React's layout and let the caller commit one edit.
-export function installTaskSorting(root: HTMLElement | null, { read, apply, rect }: Sorting) {
+export function installTaskSorting(root: HTMLElement | null, { read, apply, rect, openStatus }: Sorting) {
   if (!root) return
   const host = root
   const doc = host.ownerDocument
@@ -54,6 +55,7 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
     ghost: HTMLDivElement | null = null,
     decorated: HTMLElement[] = []
   let press: Press | null = null,
+    clickTarget: HTMLElement | null = null,
     feedback: HTMLDivElement | null = null,
     feedbackTimer: ReturnType<typeof setTimeout> | undefined,
     disposed = false
@@ -113,6 +115,7 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
     }
   }
   function down(event: PointerEvent) {
+    clickTarget = null
     if (event.button !== 0 || event.isPrimary === false || drag) return
     const handle = targetHandle(event)
     if (!handle || !host.contains(handle)) return
@@ -139,7 +142,23 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
       cancelPress()
   }
   function up(event: PointerEvent) {
-    if (press && event.pointerId === press.id) cancelPress()
+    if (!press || event.pointerId !== press.id) return
+    if (
+      event.type === 'pointerup' && targetHandle(event) === press.handle &&
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) <= HOLD_MOVE && read() === press.body
+    ) clickTarget = press.handle
+    cancelPress()
+  }
+  // A browser can still emit click after a long press or a cancelled drag.
+  // Only a short, stationary press or an assistive click opens the menu.
+  function click(event: MouseEvent) {
+    const handle = targetHandle(event)
+    if (!openStatus || !handle || !host.contains(handle)) return
+    event.preventDefault()
+    event.stopPropagation()
+    const activate = !drag && (event.detail === 0 || handle === clickTarget)
+    clickTarget = null
+    if (activate) openStatus(handle, Number(handle.dataset.noteTask))
   }
   function out(event: PointerEvent) {
     if (press && event.pointerId === press.id && !event.relatedTarget) cancelPress()
@@ -212,7 +231,9 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
       event.preventDefault()
       event.stopPropagation()
       cancelPress()
-      void copyTask(handle, Number(handle.dataset.noteTask), read())
+      const marker = Number(handle.dataset.noteTask)
+      if (event.key === ' ' && openStatus) openStatus(handle, marker)
+      else void copyTask(handle, marker, read())
       return
     }
     if (!handle.draggable || !['ArrowUp', 'ArrowDown'].includes(event.key)) return
@@ -408,6 +429,7 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
     }
   }
   host.addEventListener('pointerdown', down, true)
+  host.addEventListener('click', click, true)
   host.addEventListener('contextmenu', contextMenu, true)
   host.addEventListener('keydown', key, true)
   host.addEventListener('dragstart', start, true)
@@ -431,6 +453,7 @@ export function installTaskSorting(root: HTMLElement | null, { read, apply, rect
     feedback?.remove()
     live.remove()
     host.removeEventListener('pointerdown', down, true)
+    host.removeEventListener('click', click, true)
     host.removeEventListener('contextmenu', contextMenu, true)
     host.removeEventListener('keydown', key, true)
     host.removeEventListener('dragstart', start, true)

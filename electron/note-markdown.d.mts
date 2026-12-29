@@ -1,8 +1,12 @@
 // Shared by the native UI and the archived Electron runtime.
-export interface Task {
+export type TaskState = 'pending' | 'done' | 'cancelled'
+export interface TaskStatus {
+  done: boolean
+  cancelled?: boolean
+}
+export interface Task extends TaskStatus {
   start: number
   pos: number
-  done: boolean
   label: string
 }
 export interface Row {
@@ -12,6 +16,8 @@ export interface Row {
   marker: number | null
   label: string
   checked: boolean | null
+  cancelled: boolean
+  closed: boolean
   signature: string
 }
 export interface Group {
@@ -36,10 +42,12 @@ export interface Edit {
   body: string
 }
 export function checklist(body: string): Task[]
+export function isPending(task: TaskStatus): boolean
+export function taskProgress(items: TaskStatus[]): { done: number; total: number; cancelled: number }
 export function taskContent(body: string, marker: number): string | null
 export function taskGroups(body: string): Group[]
 export function taskBlocks(body: string): Block[]
-export function isBlockRowFullyDone(body: string, row: Row): boolean
+export function collapsedRows(block: Block): Block['rows']
 export function setBlockSort(
   body: string,
   marker: number,
@@ -55,5 +63,6 @@ export function toggleTask(
   body: string,
   pos: number,
   autoSort?: boolean,
+  state?: TaskState,
 ): (Edit & { unsorted: string; moved: boolean; unsafe?: boolean }) | null
 export function normalize(body: string): string

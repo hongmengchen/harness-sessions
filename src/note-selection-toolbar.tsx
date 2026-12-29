@@ -237,8 +237,8 @@ export function NoteSelectionToolbar({
   const isUnwrap = state.mode === 'unwrap'
   const actionLabel = isUnwrap
     ? state.multi
-      ? `取消待办 · ${state.count}`
-      : '取消待办'
+      ? `还原为文本 · ${state.count}`
+      : '还原为文本'
     : state.multi
       ? `转为待办 · ${state.count}`
       : '转为待办'

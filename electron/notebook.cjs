@@ -261,10 +261,11 @@ exports.notebook = function notebook(dir,emit=()=>{},autoSort=()=>true) {
         const original=note.meta.provider?note.meta:identity(session)
         return {...note,noteId:owner,sessions:members(owner,original,entries)}
       }
-      if(action==='summary')return {hasNote:!!note.body.trim(),todoCount:note.items.filter(t=>!t.done).length}
+      const {isPending}=await import('./note-markdown.mjs')
+      if(action==='summary')return {hasNote:!!note.body.trim(),todoCount:note.items.filter(isPending).length}
       if(!note.body.trim())return null
       if(note.items.length){
-        const count=note.items.filter(t=>!t.done).length
+        const count=note.items.filter(isPending).length
         return count?{count}:null
       }
       return note.reviewed||note.meta.announced===note.revision?null:
@@ -294,7 +295,7 @@ exports.notebook = function notebook(dir,emit=()=>{},autoSort=()=>true) {
         const item=note.items.find(t=>t.pos===data.pos)
         if(!item)throw Error('待办已变化，请刷新')
         const {toggleTask}=await import('./note-markdown.mjs')
-        const result=toggleTask(body,item.pos,autoSort())
+        const result=toggleTask(body,item.pos,autoSort(),data.state)
         if(!result)throw Error('待办已变化，请刷新')
         body=result.body
       }

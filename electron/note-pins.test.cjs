@@ -11,7 +11,7 @@ test('note pinning filters pending tasks and selects the newest visible shared s
   const notes=[
     {sessions:[{provider:'codex',id:'a'},{provider:'claude',id:'b'}],items:[{done:false}]},
     {provider:'codex',id:'c',items:[]},
-    {provider:'codex',id:'d',items:[{done:true}]}
+    {provider:'codex',id:'d',items:[{done:true},{done:false,cancelled:true}]}
   ]
   const keys=(rows,settings)=>pinnedNoteSessions(rows,notes,settings).map(s=>s.key)
   assert.deepEqual(keys(sessions,{enabled:false}),[])

@@ -1,8 +1,9 @@
 import type { Overview, Session, SessionCounts } from '../v2/api/client'
+import { isPending, type TaskStatus } from '../electron/note-markdown.mjs'
 type Summary = Overview['providers'][number]
 type Callbacks = { logo: (id: string) => React.ReactNode; onOpen: (provider: Summary, session: Session) => void }
 interface Props extends Callbacks {
-  notes: { loaded: boolean; error: string; allRows: { items: { done: boolean }[] }[] }
+  notes: { loaded: boolean; error: string; allRows: { items: TaskStatus[] }[] }
 }
 
 import { Button } from './hd/controls'
@@ -53,7 +54,7 @@ export function SessionOverview({ notes, logo, onOpen }: Props) {
   const sum = (key: keyof SessionCounts) => ready.reduce((total, p) => total + (p.counts?.[key] || 0), 0)
   const todos =
     notes.loaded && !notes.error
-      ? notes.allRows.reduce((total, row) => total + (row.items || []).filter((item) => !item.done).length, 0)
+      ? notes.allRows.reduce((total, row) => total + (row.items || []).filter(isPending).length, 0)
       : null
   const amount = (value: number | null) => (value == null ? '—' : value.toLocaleString('zh-CN'))
   const cards = [

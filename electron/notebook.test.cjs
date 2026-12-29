@@ -13,6 +13,28 @@ async function fixture(t){
   return {dir,call:notebook(dir)}
 }
 const session={provider:'codex',id:randomUUID(),title:'分支开发',workspace:'demo'}
+test('cancelling the last pending shared task clears reminders without completing or deleting it',async t=>{
+  const {call,dir}=await fixture(t)
+  const second={provider:'claude',id:randomUUID(),title:'关联会话',workspace:'demo'}
+  const blank=await call('get',session)
+  const initial=await call('save',session,{revision:blank.revision,body:'📝\n- [ ] 旧版对接\n- [x] 已交付'})
+  await call('link',session,{other:second,revision:initial.revision,noteId:initial.noteId})
+  const shared=await call('get',second)
+  const params={revision:shared.revision,noteId:shared.noteId,pos:shared.items[0].pos}
+  await assert.rejects(call('toggle',second,{...params,state:'wrong'}),/待办/)
+  const updated=await call('toggle',second,{...params,state:'cancelled'})
+  assert.equal(updated.body,'📝\n- [-] 旧版对接\n- [x] 已交付')
+  assert.equal(updated.items[0].done,false)
+  assert.equal(updated.items[0].cancelled,true)
+  assert.deepEqual(await call('summary',session),{hasNote:true,todoCount:0})
+  assert.equal(await call('reminder',second),null)
+  await assert.rejects(call('toggle',session,{...params,state:'pending'}),/其他窗口/)
+  const reopened=notebook(dir)
+  assert.equal((await reopened('list'))[0].items[0].cancelled,true)
+  const restored=await reopened('toggle',session,{...params,revision:updated.revision,state:'pending'})
+  assert.equal(restored.body,initial.body)
+  assert.deepEqual(await reopened('reminder',second),{count:1})
+})
 test('pet summary reports counts without returning note content or creating notes',async t=>{
   const {call,dir}=await fixture(t)
   assert.deepEqual(await call('summary',session),{hasNote:false,todoCount:0})

@@ -2,6 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mts'
 
+test('selection conversion preserves cancelled items and can unwrap all three states', () => {
+  const doc = '1. [-] 过时了\n- [x] 已处理\n新需求'
+  const mixed = convertSelectionToTodos(doc, 0, doc.length)
+  assert.equal(mixed.insert, '1. [-] 过时了\n- [x] 已处理\n- [ ] 新需求')
+  assert.equal(convertSelectionToTodos(mixed.insert, 0, mixed.insert.length).insert, '过时了\n已处理\n新需求')
+})
+
 test('converts plain, indented and list lines to todos', () => {
   const doc = '待确认方案\n  缩进行\n- 已有列表项\n1. 有序项\n'
   const res = convertSelectionToTodos(doc, 0, doc.length)
