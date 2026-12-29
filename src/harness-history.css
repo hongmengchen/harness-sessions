@@ -45,13 +45,9 @@
 .session-settings-panel { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; width: min(280px, calc(var(--split, 292px) - 24px), calc(100vw - 24px)); max-height: calc(100vh - 80px); overflow-y: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--base); box-shadow: 0 8px 28px #0003; }
 .session-settings-panel>strong { font-size: 13px; }
 .session-settings-panel label { display: flex; align-items: flex-start; gap: 12px; margin-top: 12px; font-size: 13px; cursor: pointer; }
-.session-settings-panel label span { flex: 1; min-width: 0; }
+.session-settings-panel label > span { flex: 1; min-width: 0; }
 .session-settings-panel small { display: block; margin-top: 4px; color: var(--muted); line-height: 1.5; }
 .session-settings-panel .note-pin-options { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--line); }
-.session-settings-panel input { appearance: none; flex: none; width: 34px; height: 20px; margin: 3px 0 0; padding: 3px; border: 0; border-radius: 10px; background: var(--muted); cursor: pointer; }
-.session-settings-panel input:checked { background: var(--accent); }
-.session-settings-panel input::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--base); }
-.session-settings-panel input:checked::before { transform: translateX(14px); }
 .session-settings-panel p { color: var(--warn); font-size: 12px; }
 .session-search {
   display: flex;
@@ -137,7 +133,7 @@
   .session-row > small { display: none; }
 }
 .session-list-label { margin: 0 0 5px; padding: 3px 8px; color: var(--session-muted); font-size: 11px; font-weight: 600; }
-.session-group + .session-group { margin-top: 7px; }
+.session-group-heading { padding-top: 7px; }
 .session-project, .session-row {
   display: flex;
   align-items: center;
@@ -167,7 +163,7 @@
 .session-row svg { flex: none; color: var(--session-muted); }
 .session-group-empty { padding: 5px 5px 7px 29px; color: var(--session-muted); font-size: 11px; }
 .session-directories { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--session-line); }
-.session-directories > summary { cursor: pointer; padding: 5px 8px; color: var(--session-muted); font-size: 12px; }
+.session-project.session-directories { cursor: pointer; padding: 5px 8px; color: var(--session-muted); font-size: 12px; }
 .session-directories small { margin-left: 4px; }
 .session-load-more { padding: 12px 4px 4px; }
 .session-load-more button { width: 100%; height: 32px; }
@@ -286,8 +282,9 @@
 .session-reader-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px 0; color: var(--session-muted); font-size: 12px; }
 .session-reader-notice .error { margin: 0; }
 
-.session-list button,.session-view button,.harness-refresh{border:none;background:transparent}
-.session-list button:hover{background:var(--raised)}
+.session-list button:not(:where([data-slot])),.session-view button:not(:where([data-slot])),.harness-refresh{border:none;background:transparent}
+.session-settings-panel [data-slot="switch"] { margin-top: 2px; }
+.session-list button:not(:where([data-slot])):hover{background:var(--raised)}
 .session-list button[aria-pressed=true],.session-list button[aria-current=true]{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
 
 .session-group .session-tree { margin-left: 19px; }

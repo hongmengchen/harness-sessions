@@ -1,7 +1,7 @@
 const {lineOffsets}=require('../electron/harness-pagination.cjs')
 const assert=require('node:assert/strict')
 const fs=require('node:fs')
-assert(fs.existsSync(require('node:path').join(__dirname,'../electron/line-index.wasm')), 'Run npm run build:index first')
+assert(fs.existsSync(require('node:path').join(__dirname,'../electron/line-index.wasm')), 'Run pnpm run build:index first')
 function previous(buf) {
   const indexes=[]
   for(let i=buf.length-1;i>=0;i--)if(buf[i]===10)indexes.push(i)

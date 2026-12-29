@@ -2,3 +2,8 @@
 text:C:\Users\example
 text:c:/users/EXAMPLE
 text:/home/example
+
+# Public schema for components.json
+ui.shadcn.com
+# Published registry integrity for micromark-util-html-tag-name 2.0.1
+text:resolution: {integrity: sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==}

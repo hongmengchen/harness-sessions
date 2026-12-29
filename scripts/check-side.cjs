@@ -34,7 +34,7 @@ app.whenReady().then(async()=>{
  for(let i=0;i<100&&!await js('!!document.querySelector(".session-tree-toggle")');i++)await delay(50)
  assert.equal(await js('document.querySelector(".session-children .session-row strong")?.textContent'),'侧聊方案')
  await js('document.querySelector(".session-tree-toggle").click()')
- assert.equal(await js('document.querySelectorAll(".session-tree:first-child > .session-children .session-row").length'),0)
+ assert.equal(await js('[...document.querySelectorAll(".session-children .session-row")].filter(row=>row.textContent.includes("侧聊方案")).length'),0)
  await js('document.querySelector(".session-tree-toggle").click()')
  await js('document.querySelector(".session-children .session-row").click()')
  for(let i=0;i<50&&!await js('!!document.querySelector(".session-children .session-row[aria-current=true]")');i++)await delay(30)

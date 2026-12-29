@@ -29,11 +29,15 @@ async function fixture(t) {
   return {root,dir,legacy,methods,events,calls,row,call:(name,...args)=>methods.get(name)(native,...args)}
 }
 
-test('v2 exposes the full session API, isolates preferences and publishes a bounded tray preview',async t=>{
+test('legacy compatibility registers its exact subset of v2 and isolates preferences and tray previews',async t=>{
   const {dir,legacy,methods,events,call,row}=await fixture(t)
   assert.equal(manifest.protocol,2)
-  assert.deepEqual(manifest.methods.filter(m=>m!=='session.alerts'),require('../plugin.json').methods)
-  assert.deepEqual([...methods.keys(),'session.alerts'].sort(),[...manifest.methods].sort())
+  // The Electron fixture exercises v1 handlers. Rust-only operations are
+  // exercised directly against the packaged worker by Core's verify suite.
+  const native = ['hidden-sessions','note-history','auto-hide','log-level','diagnostics']
+  const desktop = require('../plugin.json').methods
+  assert.deepEqual([...methods.keys()].sort(),[...desktop].sort())
+  assert.deepEqual([...desktop, 'session.alerts', ...native].sort(),[...manifest.methods].sort())
   assert.equal(await call('mode',false,true),true)
   assert.equal(await call('mode',false),false)
   assert.equal(await call('list-view','recent'),'recent')

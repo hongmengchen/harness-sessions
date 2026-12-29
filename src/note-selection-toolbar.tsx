@@ -1,8 +1,19 @@
+import type { EditorView } from '@codemirror/view'
+type ToolbarRect = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>
+interface SelectionInfo {
+  mode: string
+  count: number
+  multi: boolean
+  from: number
+  to: number
+  startRect: ToolbarRect
+  endRect: ToolbarRect
+}
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { isolateHistory } from '@codemirror/commands'
 import { Check, Copy, ListTodo, Undo2 } from 'lucide-react'
-import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mjs'
+import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } from './note-selection-todo.mts'
 
 /**
  * Floating selection toolbar for the note editor.
@@ -11,14 +22,22 @@ import { computeToolbarPosition, convertSelectionToTodos, selectionLineRange } f
  * - 026: viewport edge clamping, flip below when top space is tight, reposition on scroll/resize
  * - 004: continuous nested corner radii (outer 10px, padding 4px, inner 6px)
  */
-export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
-  const barRef = useRef(null)
-  const [state, setState] = useState(null)
-  const [coords, setCoords] = useState(null)
+export function NoteSelectionToolbar({
+  viewRef,
+  readOnly,
+  tick,
+}: {
+  viewRef: React.RefObject<EditorView | null>
+  readOnly: boolean
+  tick: number
+}) {
+  const barRef = useRef<HTMLDivElement>(null)
+  const [state, setState] = useState<SelectionInfo | null>(null)
+  const [coords, setCoords] = useState<ReturnType<typeof computeToolbarPosition> | null>(null)
   const [copied, setCopied] = useState(false)
   const dismissedRef = useRef('')
   const pointerSelectingRef = useRef(false)
-  const settleTimerRef = useRef(null)
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const clearSettleTimer = () => {
     if (settleTimerRef.current) {
@@ -141,7 +160,7 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
         measure()
       }, 60)
     }
-    const onKey = e => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && view.state.selection.main && !view.state.selection.main.empty) {
         const sel = view.state.selection.main
         const range = selectionLineRange(view.state.doc.toString(), sel.from, sel.to)
@@ -178,10 +197,8 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
     })
-    setCoords(prev =>
-      prev && prev.left === next.left && prev.top === next.top && prev.placement === next.placement
-        ? prev
-        : next
+    setCoords((prev) =>
+      prev && prev.left === next.left && prev.top === next.top && prev.placement === next.placement ? prev : next,
     )
   }, [state])
 
@@ -219,10 +236,14 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
 
   const isUnwrap = state.mode === 'unwrap'
   const actionLabel = isUnwrap
-    ? state.multi ? `取消待办 · ${state.count}` : '取消待办'
-    : state.multi ? `转为待办 · ${state.count}` : '转为待办'
+    ? state.multi
+      ? `取消待办 · ${state.count}`
+      : '取消待办'
+    : state.multi
+      ? `转为待办 · ${state.count}`
+      : '转为待办'
 
-  const style = coords
+  const style: React.CSSProperties = coords
     ? { left: coords.left + 'px', top: coords.top + 'px' }
     : { left: '-9999px', top: '-9999px', visibility: 'hidden' }
 
@@ -234,7 +255,7 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
       role="toolbar"
       aria-label="选中文本操作"
       style={style}
-      onMouseDown={e => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
     >
       <button
         type="button"
@@ -257,6 +278,6 @@ export function NoteSelectionToolbar({ viewRef, readOnly, tick }) {
         <span>{copied ? '已复制' : '复制'}</span>
       </button>
     </div>,
-    document.body
+    document.body,
   )
 }

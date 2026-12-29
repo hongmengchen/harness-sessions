@@ -1,4 +1,4 @@
-@import '../runtime/theme.css';
+@import './hd/theme.css';
 :root{--accent:light-dark(#13695e,#83d9cc);--tint:light-dark(#e2efeb,#223e3b)}
 body,#root,html,.harness-history{margin:0;height:100%;overflow:hidden}
 .spin{animation:spin 1s linear infinite}
